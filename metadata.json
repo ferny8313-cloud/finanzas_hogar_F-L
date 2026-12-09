@@ -1,0 +1,6 @@
+{
+  "name": "Albor Arquitectura",
+  "description": "Estudio de arquitectura contemporánea, rehabilitación patrimonial e interiorismo en Madrid y Valencia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

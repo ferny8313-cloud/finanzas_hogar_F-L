@@ -1,0 +1,173 @@
+{
+  "entities": {
+    "HouseholdConfig": {
+      "title": "HouseholdConfig",
+      "description": "Configuración del modelo de Cuenta Conjunta (5 partidas) y 2 Cuentas Personales con el salario restante.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["EUR", "USD", "MXN"] },
+        "holder1Name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "holder1Income": { "type": "number" },
+        "holder1PayPeriods": { "type": "number", "enum": [12, 14] },
+        "holder1ExtraReserve": { "type": "number" },
+        "holder1PersonalBudget": { "type": "number" },
+        "holder2Name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "holder2Income": { "type": "number" },
+        "holder2PayPeriods": { "type": "number", "enum": [12, 14] },
+        "holder2ExtraReserve": { "type": "number" },
+        "holder2PersonalBudget": { "type": "number" },
+        "commonPctTarget": { "type": "number" },
+        "splitMode": { "type": "string", "enum": ["proportional", "equal"] },
+        "mortgageMonthly": { "type": "number" },
+        "loansMonthly": { "type": "number" },
+        "utilitiesMonthly": { "type": "number" },
+        "fixedBillsMonthly": { "type": "number" },
+        "weeklyGroceriesBudget": { "type": "number" },
+        "investmentMonthly": { "type": "number" },
+        "commonSavingsMonthly": { "type": "number" },
+        "diningDaysPerMonth": { "type": "number" },
+        "diningPricePerDay": { "type": "number" },
+        "morningClubDays": { "type": "number" },
+        "morningClubPricePerDay": { "type": "number" },
+        "extracurricularCount": { "type": "number" },
+        "extracurricularPrice": { "type": "number" },
+        "otherChildrenMonthly": { "type": "number" },
+        "seededDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "householdName",
+        "currency",
+        "holder1Name",
+        "holder1Income",
+        "holder1PayPeriods",
+        "holder1ExtraReserve",
+        "holder1PersonalBudget",
+        "holder2Name",
+        "holder2Income",
+        "holder2PayPeriods",
+        "holder2ExtraReserve",
+        "holder2PersonalBudget",
+        "commonPctTarget",
+        "splitMode",
+        "mortgageMonthly",
+        "loansMonthly",
+        "utilitiesMonthly",
+        "fixedBillsMonthly",
+        "weeklyGroceriesBudget",
+        "investmentMonthly",
+        "commonSavingsMonthly",
+        "diningDaysPerMonth",
+        "diningPricePerDay",
+        "morningClubDays",
+        "morningClubPricePerDay",
+        "extracurricularCount",
+        "extracurricularPrice",
+        "otherChildrenMonthly",
+        "seededDemo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TicketTransaction": {
+      "title": "TicketTransaction",
+      "description": "Ticket semanal, gasto o ingreso del presupuesto del hogar.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["expense", "income"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "paidBy": { "type": "string", "enum": ["Cuenta Común", "Titular 1", "Titular 2"] },
+        "paymentMethod": { "type": "string", "enum": ["Tarjeta", "Transferencia", "Efectivo", "Domiciliación"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "amount",
+        "category",
+        "description",
+        "date",
+        "monthKey",
+        "paidBy",
+        "paymentMethod",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnnualBill": {
+      "title": "AnnualBill",
+      "description": "Recibo anual o periódico prorrateado mensualmente.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["Anual", "Semestral", "Trimestral", "Bimestral"] },
+        "dueMonth": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "amount", "frequency", "dueMonth", "category", "createdAt", "updatedAt"]
+    },
+    "ExtraPaycheck": {
+      "title": "ExtraPaycheck",
+      "description": "Paga extra con reparto porcentual entre común, inversión, ahorro y personal.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "holder": { "type": "string", "enum": ["Titular 1", "Titular 2"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "amount": { "type": "number" },
+        "month": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "pctCommon": { "type": "number" },
+        "pctInvestment": { "type": "number" },
+        "pctSavings": { "type": "number" },
+        "pctPersonal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "holder",
+        "label",
+        "amount",
+        "month",
+        "pctCommon",
+        "pctInvestment",
+        "pctSavings",
+        "pctPersonal",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/HouseholdConfig" },
+      "description": "Configuración de titulares, ingresos y distribución de 7 cuentas."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TicketTransaction" },
+      "description": "Tickets semanales y movimientos de presupuesto del hogar."
+    },
+    "/users/{userId}/annualBills/{billId}": {
+      "schema": { "$ref": "#/entities/AnnualBill" },
+      "description": "Recibos anuales y periódicos prorrateados."
+    },
+    "/users/{userId}/extraPays/{extraId}": {
+      "schema": { "$ref": "#/entities/ExtraPaycheck" },
+      "description": "Pagas extras y su reparto porcentual."
+    }
+  }
+}
