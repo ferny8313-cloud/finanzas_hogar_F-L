@@ -96,8 +96,8 @@ export async function resolveHouseholdContext(
         };
       }
     }
-  } catch {
-    // If invite lookup fails or does not exist, fall back cleanly to own household
+  } catch (err) {
+    console.warn('No se pudo consultar householdInvites:', err);
   }
 
   return { householdUid: uid, isSharedPartner: false };

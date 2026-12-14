@@ -36,7 +36,7 @@ service cloud.firestore {
         && request.auth.token.email is string
         && email is string
         && email != ''
-        && request.auth.token.email.lower() == email;
+        && request.auth.token.email.lower() == email.lower();
     }
 
     function parentUserExists(userId) {
@@ -95,9 +95,11 @@ service cloud.firestore {
         && isNonNegNumber(data.extracurricularCount, 30)
         && isNonNegNumber(data.extracurricularPrice, 10000)
         && isNonNegNumber(data.otherChildrenMonthly, 1000000)
-        && data.sharedWithEmail is string
-        && data.sharedWithEmail.size() <= 120
-        && data.sharedWithEmail == data.sharedWithEmail.lower()
+        && (!('sharedWithEmail' in data) || (
+          data.sharedWithEmail is string
+          && data.sharedWithEmail.size() <= 120
+          && data.sharedWithEmail == data.sharedWithEmail.lower()
+        ))
         && data.seededDemo is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -210,7 +212,9 @@ service cloud.firestore {
           request.auth.uid == inviteId
           || (resource != null && hasEmailMatch(existing().partnerEmail))
         );
-      allow list: if isVerifiedUser() && hasEmailMatch(existing().partnerEmail);
+      allow list: if isVerifiedUser()
+        && request.auth.token.email is string
+        && existing().partnerEmail == request.auth.token.email.lower();
 
       allow create: if isVerifiedOwner(inviteId)
         && isValidId(inviteId)
@@ -260,7 +264,7 @@ service cloud.firestore {
           'diningDaysPerMonth', 'diningPricePerDay',
           'morningClubDays', 'morningClubPricePerDay',
           'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
-          'sharedWithEmail', 'seededDemo', 'createdAt', 'updatedAt'
+          'seededDemo', 'createdAt', 'updatedAt'
         ])
         && incoming().keys().hasOnly([
           'ownerId', 'householdName', 'currency',

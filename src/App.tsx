@@ -98,13 +98,13 @@ export default function App() {
 
       try {
         cfg = await ensureHouseholdConfig(targetUid);
-      } catch {
+      } catch (err) {
         if (shared && targetUid !== authUser.uid) {
           targetUid = authUser.uid;
           shared = false;
           cfg = await ensureHouseholdConfig(targetUid);
         } else {
-          throw new Error('Error cargando la configuración del hogar.');
+          throw err;
         }
       }
 
