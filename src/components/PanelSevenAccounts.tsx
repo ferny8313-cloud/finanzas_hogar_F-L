@@ -317,7 +317,7 @@ export function PanelSevenAccounts({
             </dd>
             {summary.extraReserve1 > 0 && (
               <dd className="mt-1 font-mono text-xs tabular-nums text-slate-500">
-                Apartado paga extra: −{formatMoney(summary.extraReserve1, draft.currency)} · Base cálculo:{' '}
+                Cuenta Remunerada: −{formatMoney(summary.extraReserve1, draft.currency)} · Base cálculo:{' '}
                 {formatMoney(summary.base1, draft.currency)}
               </dd>
             )}
@@ -577,7 +577,7 @@ export function PanelSevenAccounts({
               </div>
               {summary.extraReserve1 > 0 && (
                 <div className="flex items-center justify-between py-2">
-                  <dt className="text-slate-600">Apartado cuenta paga extra</dt>
+                  <dt className="text-slate-600">Apartado a Cuenta Remunerada</dt>
                   <dd className="font-mono tabular-nums text-amber-800">
                     −{formatMoney(summary.extraReserve1, draft.currency)}
                   </dd>
@@ -825,7 +825,7 @@ export function PanelSevenAccounts({
           </div>
           <div>
             <label htmlFor="cfg-res1" className="block text-xs font-medium text-slate-600">
-              Cuenta Paga Extra {draft.holder1Name} (€/mes)
+              Cuenta Remunerada {draft.holder1Name} (€/mes)
             </label>
             <input
               id="cfg-res1"
@@ -1298,9 +1298,9 @@ export function PanelSevenAccounts({
               </tr>
 
               <tr className="bg-amber-50/40 font-medium text-amber-950">
-                <td className="px-4 py-3">Cuenta Remunerada Paga Extra {draft.holder1Name}</td>
+                <td className="px-4 py-3">Cuenta Remunerada {draft.holder1Name}</td>
                 <td className="px-4 py-3 text-xs text-amber-800">
-                  Apartado mensual propio ({draft.holder1PayPeriods} pagas)
+                  Apartado mensual del salario ({draft.holder1PayPeriods} pagas)
                 </td>
                 <td className="px-4 py-3 text-right font-mono text-sm tabular-nums">
                   {formatMoney(summary.extraReserve1, draft.currency)}

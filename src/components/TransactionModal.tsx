@@ -35,6 +35,7 @@ const VALID_PAID_BY: PaidByOption[] = [
   'Titular 2',
   'Ahorro Común',
   'Fondo Inversión',
+  'Cuenta Remunerada',
 ];
 
 interface TicketPrefs {
@@ -210,6 +211,23 @@ export function TransactionModal({
     amountInputRef.current?.focus();
   };
 
+  const handlePaidByChange = (nextPaidBy: PaidByOption) => {
+    setPaidBy(nextPaidBy);
+    if (
+      (nextPaidBy === 'Cuenta Remunerada' ||
+        nextPaidBy === 'Ahorro Común' ||
+        nextPaidBy === 'Fondo Inversión') &&
+      categories.includes('Ahorro / Inversión')
+    ) {
+      setCategory('Ahorro / Inversión');
+    }
+  };
+
+  const isSavingsOrInvestmentAccount =
+    paidBy === 'Cuenta Remunerada' ||
+    paidBy === 'Ahorro Común' ||
+    paidBy === 'Fondo Inversión';
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -271,7 +289,7 @@ export function TransactionModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 pb-4">
@@ -344,7 +362,7 @@ export function TransactionModal({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Ticket / Gasto
+                {isSavingsOrInvestmentAccount ? 'Retirada / Gasto' : 'Ticket / Gasto'}
               </button>
               <button
                 type="button"
@@ -355,7 +373,7 @@ export function TransactionModal({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Ingreso / Abono
+                {isSavingsOrInvestmentAccount ? 'Abono / Ingreso' : 'Ingreso / Abono'}
               </button>
             </div>
           </div>
@@ -421,10 +439,11 @@ export function TransactionModal({
               <select
                 id="tx-paid-by"
                 value={paidBy}
-                onChange={(e) => setPaidBy(e.target.value as PaidByOption)}
+                onChange={(e) => handlePaidByChange(e.target.value as PaidByOption)}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
               >
                 <option value="Cuenta Común">Cuenta Conjunta</option>
+                <option value="Cuenta Remunerada">Cuenta Remunerada ({holder1Name})</option>
                 <option value="Ahorro Común">Cuenta Ahorro Común</option>
                 <option value="Fondo Inversión">Fondo de Inversión</option>
                 <option value="Titular 1">Personal {holder1Name}</option>

@@ -118,7 +118,8 @@ function buildMonthReport(
       tx.monthKey === monthKey &&
       tx.type === 'expense' &&
       tx.paidBy !== 'Ahorro Común' &&
-      tx.paidBy !== 'Fondo Inversión'
+      tx.paidBy !== 'Fondo Inversión' &&
+      tx.paidBy !== 'Cuenta Remunerada'
   );
   const monthPersonalIncome1 = transactions
     .filter((tx) => tx.monthKey === monthKey && tx.type === 'income' && tx.paidBy === 'Titular 1')
@@ -422,6 +423,7 @@ export function ReportsBudgetTab({
     let balAnnual = round2(openingDraft.annualBills);
     let balSavings = round2(openingDraft.commonSavings);
     let balInvestment = round2(openingDraft.investment);
+    let balRemunerated = round2(openingDraft.remunerated ?? 0);
     let balPersonal1 = round2(openingDraft.personal1);
     let balPersonal2 = round2(openingDraft.personal2);
     let minAnnualBalance = balAnnual;
@@ -478,6 +480,31 @@ export function ReportsBudgetTab({
       const investmentInflow = round2(summary.investmentMonthly + investmentExtraIncome);
       balInvestment = round2(balInvestment + investmentInflow - investmentOutflow);
 
+      const remuneratedExtraIncome = round2(
+        transactions
+          .filter(
+            (tx) =>
+              tx.monthKey === monthKey &&
+              tx.type === 'income' &&
+              tx.paidBy === 'Cuenta Remunerada'
+          )
+          .reduce((s, tx) => s + tx.amount, 0)
+      );
+      const remuneratedOutflow = round2(
+        transactions
+          .filter(
+            (tx) =>
+              tx.monthKey === monthKey &&
+              tx.type === 'expense' &&
+              tx.paidBy === 'Cuenta Remunerada'
+          )
+          .reduce((s, tx) => s + tx.amount, 0)
+      );
+      const remuneratedInflow = round2(
+        summary.extraReserve1 + summary.extraReserve2 + remuneratedExtraIncome
+      );
+      balRemunerated = round2(balRemunerated + remuneratedInflow - remuneratedOutflow);
+
       const p1ExtraIncome = round2(
         transactions
           .filter((tx) => tx.monthKey === monthKey && tx.type === 'income' && tx.paidBy === 'Titular 1')
@@ -511,6 +538,9 @@ export function ReportsBudgetTab({
         investmentInflow,
         investmentOutflow,
         balInvestment,
+        remuneratedInflow,
+        remuneratedOutflow,
+        balRemunerated,
         p1Inflow,
         p1Outflow,
         balPersonal1,
@@ -546,6 +576,7 @@ export function ReportsBudgetTab({
         'Recibos Anuales',
         'Ahorro Conjunto',
         'Fondo Inversión',
+        `Cuenta Remunerada ${baseConfig.holder1Name}`,
         `Personal ${baseConfig.holder1Name}`,
         `Personal ${baseConfig.holder2Name}`,
       ];
@@ -555,6 +586,7 @@ export function ReportsBudgetTab({
         r.balAnnual.toFixed(2).replace('.', ','),
         r.balSavings.toFixed(2).replace('.', ','),
         r.balInvestment.toFixed(2).replace('.', ','),
+        r.balRemunerated.toFixed(2).replace('.', ','),
         r.balPersonal1.toFixed(2).replace('.', ','),
         r.balPersonal2.toFixed(2).replace('.', ','),
       ]);
@@ -735,13 +767,13 @@ export function ReportsBudgetTab({
       {scope === 'accounts' ? (
         <>
           {/* KPIs saldo acumulado a fin del mes de referencia */}
-          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <dt className="text-xs font-medium text-slate-500">
                 Cuenta Recibos Anuales ({accountEvolution.referenceRow.monthName})
               </dt>
               <dd
-                className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${
+                className={`mt-1.5 font-mono text-xl font-semibold tabular-nums ${
                   accountEvolution.referenceRow.balAnnual < -0.005
                     ? 'text-red-700'
                     : 'text-slate-900'
@@ -761,10 +793,10 @@ export function ReportsBudgetTab({
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <dt className="text-xs font-medium text-slate-500">
-                Conjunta Gastos Mensuales ({accountEvolution.referenceRow.monthName})
+                Conjunta Gastos ({accountEvolution.referenceRow.monthName})
               </dt>
               <dd
-                className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${
+                className={`mt-1.5 font-mono text-xl font-semibold tabular-nums ${
                   accountEvolution.referenceRow.balJoint < -0.005
                     ? 'text-red-700'
                     : 'text-slate-900'
@@ -781,7 +813,7 @@ export function ReportsBudgetTab({
               <dt className="text-xs font-medium text-slate-500">
                 Ahorro Conjunto + Inversión ({accountEvolution.referenceRow.monthName})
               </dt>
-              <dd className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-emerald-700">
+              <dd className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-emerald-700">
                 {formatMoney(
                   accountEvolution.referenceRow.balSavings +
                     accountEvolution.referenceRow.balInvestment,
@@ -796,9 +828,30 @@ export function ReportsBudgetTab({
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <dt className="text-xs font-medium text-slate-500">
+                Cuenta Remunerada {baseConfig.holder1Name} ({accountEvolution.referenceRow.monthName})
+              </dt>
+              <dd
+                className={`mt-1.5 font-mono text-xl font-semibold tabular-nums ${
+                  accountEvolution.referenceRow.balRemunerated < -0.005
+                    ? 'text-red-700'
+                    : 'text-amber-800'
+                }`}
+              >
+                {formatMoney(accountEvolution.referenceRow.balRemunerated, baseConfig.currency)}
+              </dd>
+              <dd className="mt-1 font-mono text-xs tabular-nums text-slate-500">
+                +{formatMoney(accountEvolution.referenceRow.remuneratedInflow, baseConfig.currency)} entrada
+                {accountEvolution.referenceRow.remuneratedOutflow > 0
+                  ? ` · −${formatMoney(accountEvolution.referenceRow.remuneratedOutflow, baseConfig.currency)} retirado`
+                  : ''}
+              </dd>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <dt className="text-xs font-medium text-slate-500">
                 Cuentas Personales ({accountEvolution.referenceRow.monthName})
               </dt>
-              <dd className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              <dd className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-slate-900">
                 {formatMoney(
                   accountEvolution.referenceRow.balPersonal1 +
                     accountEvolution.referenceRow.balPersonal2,
@@ -842,7 +895,7 @@ export function ReportsBudgetTab({
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label htmlFor="open-joint" className="block text-xs font-medium text-slate-600">
                   Conjunta Gastos
@@ -920,6 +973,25 @@ export function ReportsBudgetTab({
                 />
               </div>
               <div>
+                <label htmlFor="open-remunerated" className="block text-xs font-medium text-slate-600">
+                  Cuenta Remunerada ({baseConfig.holder1Name})
+                </label>
+                <input
+                  id="open-remunerated"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={openingDraft.remunerated ?? 0}
+                  onChange={(e) =>
+                    setOpeningDraft((p) => ({
+                      ...p,
+                      remunerated: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+              <div>
                 <label htmlFor="open-p1" className="block text-xs font-medium text-slate-600">
                   Personal {baseConfig.holder1Name}
                 </label>
@@ -980,6 +1052,7 @@ export function ReportsBudgetTab({
                     <th className="px-4 py-3 text-right whitespace-nowrap">Recibos Anuales</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Ahorro Conjunto</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Fondo Inversión</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">Cta. Remunerada</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Personal {baseConfig.holder1Name}</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Personal {baseConfig.holder2Name}</th>
                   </tr>
@@ -1056,6 +1129,21 @@ export function ReportsBudgetTab({
                             +{formatMoney(r.investmentInflow, baseConfig.currency)}
                             {r.investmentOutflow > 0
                               ? ` / −${formatMoney(r.investmentOutflow, baseConfig.currency)}`
+                              : ''}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div
+                            className={`font-mono text-sm font-semibold tabular-nums ${
+                              r.balRemunerated < -0.005 ? 'text-red-700' : 'text-amber-800'
+                            }`}
+                          >
+                            {formatMoney(r.balRemunerated, baseConfig.currency)}
+                          </div>
+                          <div className="font-mono text-[11px] tabular-nums text-slate-400">
+                            +{formatMoney(r.remuneratedInflow, baseConfig.currency)}
+                            {r.remuneratedOutflow > 0
+                              ? ` / −${formatMoney(r.remuneratedOutflow, baseConfig.currency)}`
                               : ''}
                           </div>
                         </td>

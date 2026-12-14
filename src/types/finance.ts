@@ -7,7 +7,8 @@ export type PaidByOption =
   | 'Titular 1'
   | 'Titular 2'
   | 'Ahorro Común'
-  | 'Fondo Inversión';
+  | 'Fondo Inversión'
+  | 'Cuenta Remunerada';
 export type PaymentMethod = 'Tarjeta' | 'Transferencia' | 'Efectivo' | 'Domiciliación';
 export type BillFrequency = 'Anual' | 'Semestral' | 'Trimestral' | 'Bimestral';
 export type HolderOption = 'Titular 1' | 'Titular 2';
@@ -25,6 +26,7 @@ export interface AccountOpeningBalances {
   annualBills: number;
   commonSavings: number;
   investment: number;
+  remunerated: number;
   personal1: number;
   personal2: number;
 }
@@ -34,6 +36,7 @@ export const DEFAULT_OPENING_BALANCES: AccountOpeningBalances = {
   annualBills: 0,
   commonSavings: 0,
   investment: 0,
+  remunerated: 0,
   personal1: 0,
   personal2: 0,
 };

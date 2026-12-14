@@ -76,11 +76,19 @@ export function TicketsBudgetTab({
     const investmentOut = monthTransactions
       .filter((tx) => tx.type === 'expense' && tx.paidBy === 'Fondo Inversión')
       .reduce((sum, tx) => sum + tx.amount, 0);
+    const remuneratedOut = monthTransactions
+      .filter((tx) => tx.type === 'expense' && tx.paidBy === 'Cuenta Remunerada')
+      .reduce((sum, tx) => sum + tx.amount, 0);
+    const remuneratedIn = monthTransactions
+      .filter((tx) => tx.type === 'income' && tx.paidBy === 'Cuenta Remunerada')
+      .reduce((sum, tx) => sum + tx.amount, 0);
     return {
       t1: Math.round(t1 * 100) / 100,
       t2: Math.round(t2 * 100) / 100,
       savingsOut: Math.round(savingsOut * 100) / 100,
       investmentOut: Math.round(investmentOut * 100) / 100,
+      remuneratedOut: Math.round(remuneratedOut * 100) / 100,
+      remuneratedIn: Math.round(remuneratedIn * 100) / 100,
     };
   }, [monthTransactions]);
 
@@ -228,6 +236,12 @@ export function TicketsBudgetTab({
               {formatMoney(personalSpent.investmentOut, config.currency)}
             </p>
           )}
+          {(personalSpent.remuneratedIn > 0 || personalSpent.remuneratedOut > 0) && (
+            <p className="mt-1 font-mono text-xs tabular-nums text-amber-800">
+              Cuenta Remunerada: +{formatMoney(personalSpent.remuneratedIn, config.currency)} abonado · −
+              {formatMoney(personalSpent.remuneratedOut, config.currency)} retirado
+            </p>
+          )}
         </div>
       </div>
 
@@ -268,6 +282,7 @@ export function TicketsBudgetTab({
             >
               <option value="Todos">Todas las cuentas</option>
               <option value="Cuenta Común">Cuenta Conjunta</option>
+              <option value="Cuenta Remunerada">Cuenta Remunerada ({config.holder1Name})</option>
               <option value="Ahorro Común">Cuenta Ahorro Común</option>
               <option value="Fondo Inversión">Fondo de Inversión</option>
               <option value="Titular 1">Personal {config.holder1Name}</option>
@@ -322,11 +337,13 @@ export function TicketsBudgetTab({
                       ? `Personal ${config.holder1Name}`
                       : tx.paidBy === 'Titular 2'
                         ? `Personal ${config.holder2Name}`
-                        : tx.paidBy === 'Ahorro Común'
-                          ? 'Cuenta Ahorro Común'
-                          : tx.paidBy === 'Fondo Inversión'
-                            ? 'Fondo de Inversión'
-                            : 'Cuenta Conjunta';
+                        : tx.paidBy === 'Cuenta Remunerada'
+                          ? 'Cuenta Remunerada'
+                          : tx.paidBy === 'Ahorro Común'
+                            ? 'Cuenta Ahorro Común'
+                            : tx.paidBy === 'Fondo Inversión'
+                              ? 'Fondo de Inversión'
+                              : 'Cuenta Conjunta';
 
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50">

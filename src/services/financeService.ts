@@ -75,6 +75,7 @@ function sanitizeOpeningBalances(raw: unknown): AccountOpeningBalances {
     annualBills: clampBal(obj.annualBills),
     commonSavings: clampBal(obj.commonSavings),
     investment: clampBal(obj.investment),
+    remunerated: clampBal(obj.remunerated),
     personal1: clampBal(obj.personal1),
     personal2: clampBal(obj.personal2),
   };

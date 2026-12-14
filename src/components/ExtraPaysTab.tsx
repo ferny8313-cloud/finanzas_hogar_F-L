@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import {
   FIELD_LIMITS,
   formatMoney,
+  MONTH_NAMES,
   type ExtraPaycheck,
   type HolderOption,
   type HouseholdConfig,
@@ -15,6 +16,8 @@ interface ExtraPaysTabProps {
   onDeleteExtraPay: (extraId: string) => Promise<void>;
 }
 
+type ExtraPayKind = 'verano' | 'navidad' | 'custom';
+
 export function ExtraPaysTab({
   config,
   extraPays,
@@ -22,15 +25,29 @@ export function ExtraPaysTab({
   onDeleteExtraPay,
 }: ExtraPaysTabProps) {
   const [holder, setHolder] = useState<HolderOption>('Titular 1');
-  const [label, setLabel] = useState('');
+  const [payKind, setPayKind] = useState<ExtraPayKind>('verano');
+  const [label, setLabel] = useState('Paga de Verano');
   const [amount, setAmount] = useState('');
-  const [month, setMonth] = useState('Junio');
+  const [month, setMonth] = useState('Julio');
   const [pctCommon, setPctCommon] = useState(40);
   const [pctInvestment, setPctInvestment] = useState(25);
   const [pctSavings, setPctSavings] = useState(20);
   const [pctPersonal, setPctPersonal] = useState(15);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleSelectPayKind = (nextKind: ExtraPayKind) => {
+    setPayKind(nextKind);
+    if (nextKind === 'verano') {
+      setLabel('Paga de Verano');
+      setMonth('Julio');
+    } else if (nextKind === 'navidad') {
+      setLabel('Paga de Navidad');
+      setMonth('Diciembre');
+    } else if (label === 'Paga de Verano' || label === 'Paga de Navidad') {
+      setLabel('');
+    }
+  };
 
   const pctSum =
     Math.round(pctCommon) +
@@ -62,13 +79,12 @@ export function ExtraPaysTab({
         holder,
         label: label.trim().slice(0, FIELD_LIMITS.extraLabelMax),
         amount: parsedAmount,
-        month: month.trim() || 'Junio',
+        month: month.trim() || 'Julio',
         pctCommon,
         pctInvestment,
         pctSavings,
         pctPersonal,
       });
-      setLabel('');
       setAmount('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar la paga extra.');
@@ -101,8 +117,8 @@ export function ExtraPaysTab({
             {formatMoney(config.holder1ExtraReserve * 12, config.currency)}/año
           </dd>
           <dd className="mt-1 text-xs text-slate-600">
-            Apartados de tu salario real ({formatMoney(config.holder1Income, config.currency)}) para generar tu propia paga extra (ej.{' '}
-            {formatMoney(config.holder1ExtraReserve * 6, config.currency)} en verano y Navidad).
+            Apartados de tu salario real ({formatMoney(config.holder1Income, config.currency)}) a tu Cuenta Remunerada para generar tu propia paga extra (ej.{' '}
+            {formatMoney(config.holder1ExtraReserve * 6, config.currency)} en julio y diciembre).
           </dd>
         </div>
 
@@ -115,20 +131,57 @@ export function ExtraPaysTab({
           </dd>
           <dd className="mt-1 text-xs text-slate-600">
             {config.holder2PayPeriods === 14
-              ? 'Percibe 2 pagas extras anuales aparte de su mensualidad; regístralas abajo para repartirlas.'
+              ? 'Percibe 2 pagas extras anuales (verano en julio y Navidad en diciembre); regístralas abajo para repartirlas.'
               : 'Mismo esquema de 12 pagas mensuales.'}
           </dd>
         </div>
       </dl>
 
       <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="border-b border-slate-200 pb-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            Reparto de Pagas Extras y Bonificaciones
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Asigna qué porcentaje de cada paga extraordinaria refuerza la Cuenta Conjunta, el ahorro y tu Cuenta Personal.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Reparto de Pagas Extras y Bonificaciones
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Elige paga de verano (julio) o paga de Navidad (diciembre), o introduce otra bonificación, y asigna su reparto.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => handleSelectPayKind('verano')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                payKind === 'verano'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Paga de Verano (Julio)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectPayKind('navidad')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                payKind === 'navidad'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Paga de Navidad (Diciembre)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectPayKind('custom')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                payKind === 'custom'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Otra paga
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -156,8 +209,16 @@ export function ExtraPaysTab({
               type="text"
               maxLength={FIELD_LIMITS.extraLabelMax}
               value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="Ej. Paga Extra Verano"
+              onChange={(e) => {
+                setLabel(e.target.value);
+                if (
+                  e.target.value !== 'Paga de Verano' &&
+                  e.target.value !== 'Paga de Navidad'
+                ) {
+                  setPayKind('custom');
+                }
+              }}
+              placeholder="Ej. Paga de Verano"
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
             />
           </div>
@@ -182,15 +243,18 @@ export function ExtraPaysTab({
             <label htmlFor="ex-month" className="block text-xs font-medium text-slate-600">
               Mes de cobro
             </label>
-            <input
+            <select
               id="ex-month"
-              type="text"
-              maxLength={FIELD_LIMITS.dueMonthMax}
               value={month}
               onChange={(e) => setMonth(e.target.value)}
-              placeholder="Junio"
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
-            />
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+            >
+              {MONTH_NAMES.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
