@@ -164,6 +164,75 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MonthlySnapshot": {
+      "title": "MonthlySnapshot",
+      "description": "Instantánea mensual de salarios y partidas del hogar heredable hacia meses futuros.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "holder1Name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "holder1Income": { "type": "number" },
+        "holder1PayPeriods": { "type": "number", "enum": [12, 14] },
+        "holder1ExtraReserve": { "type": "number" },
+        "holder1PersonalBudget": { "type": "number" },
+        "holder2Name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "holder2Income": { "type": "number" },
+        "holder2PayPeriods": { "type": "number", "enum": [12, 14] },
+        "holder2ExtraReserve": { "type": "number" },
+        "holder2PersonalBudget": { "type": "number" },
+        "commonPctTarget": { "type": "number" },
+        "splitMode": { "type": "string", "enum": ["proportional", "equal"] },
+        "mortgageMonthly": { "type": "number" },
+        "loansMonthly": { "type": "number" },
+        "utilitiesMonthly": { "type": "number" },
+        "fixedBillsMonthly": { "type": "number" },
+        "weeklyGroceriesBudget": { "type": "number" },
+        "investmentMonthly": { "type": "number" },
+        "commonSavingsMonthly": { "type": "number" },
+        "diningDaysPerMonth": { "type": "number" },
+        "diningPricePerDay": { "type": "number" },
+        "morningClubDays": { "type": "number" },
+        "morningClubPricePerDay": { "type": "number" },
+        "extracurricularCount": { "type": "number" },
+        "extracurricularPrice": { "type": "number" },
+        "otherChildrenMonthly": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "monthKey",
+        "holder1Name",
+        "holder1Income",
+        "holder1PayPeriods",
+        "holder1ExtraReserve",
+        "holder1PersonalBudget",
+        "holder2Name",
+        "holder2Income",
+        "holder2PayPeriods",
+        "holder2ExtraReserve",
+        "holder2PersonalBudget",
+        "commonPctTarget",
+        "splitMode",
+        "mortgageMonthly",
+        "loansMonthly",
+        "utilitiesMonthly",
+        "fixedBillsMonthly",
+        "weeklyGroceriesBudget",
+        "investmentMonthly",
+        "commonSavingsMonthly",
+        "diningDaysPerMonth",
+        "diningPricePerDay",
+        "morningClubDays",
+        "morningClubPricePerDay",
+        "extracurricularCount",
+        "extracurricularPrice",
+        "otherChildrenMonthly",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -186,6 +255,10 @@
     "/users/{userId}/extraPays/{extraId}": {
       "schema": { "$ref": "#/entities/ExtraPaycheck" },
       "description": "Pagas extras y su reparto porcentual."
+    },
+    "/users/{userId}/monthlySnapshots/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlySnapshot" },
+      "description": "Salarios y parámetros mensuales guardados por mes."
     }
   }
 }

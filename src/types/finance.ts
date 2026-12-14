@@ -81,6 +81,37 @@ export interface HouseholdConfig {
   seededDemo: boolean;
 }
 
+export interface MonthlySnapshot {
+  monthKey: string;
+  ownerId: string;
+  holder1Name: string;
+  holder1Income: number;
+  holder1PayPeriods: PayPeriods;
+  holder1ExtraReserve: number;
+  holder1PersonalBudget: number;
+  holder2Name: string;
+  holder2Income: number;
+  holder2PayPeriods: PayPeriods;
+  holder2ExtraReserve: number;
+  holder2PersonalBudget: number;
+  commonPctTarget: number;
+  splitMode: SplitMode;
+  mortgageMonthly: number;
+  loansMonthly: number;
+  utilitiesMonthly: number;
+  fixedBillsMonthly: number;
+  weeklyGroceriesBudget: number;
+  investmentMonthly: number;
+  commonSavingsMonthly: number;
+  diningDaysPerMonth: number;
+  diningPricePerDay: number;
+  morningClubDays: number;
+  morningClubPricePerDay: number;
+  extracurricularCount: number;
+  extracurricularPrice: number;
+  otherChildrenMonthly: number;
+}
+
 export interface TicketTransaction {
   id: string;
   ownerId: string;
@@ -422,4 +453,64 @@ export function formatMonthLabel(monthKey: string): string {
   return new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(
     new Date(year, month - 1, 1)
   );
+}
+
+export function shiftMonthKey(monthKey: string, deltaMonths: number): string {
+  if (!FIELD_LIMITS.monthKeyPattern.test(monthKey)) return getCurrentMonthKey();
+  const [year, month] = monthKey.split('-').map(Number);
+  const d = new Date(year, month - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function resolveEffectiveMonthConfig(
+  baseConfig: HouseholdConfig,
+  snapshots: MonthlySnapshot[],
+  monthKey: string
+): { config: HouseholdConfig; sourceMonthKey: string | null; isExactSnapshot: boolean } {
+  const sorted = [...snapshots].sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  const exact = sorted.find((s) => s.monthKey === monthKey);
+  const inherited =
+    exact ?? [...sorted].reverse().find((s) => s.monthKey <= monthKey) ?? null;
+
+  if (!inherited) {
+    return { config: baseConfig, sourceMonthKey: null, isExactSnapshot: false };
+  }
+
+  return {
+    config: {
+      ownerId: baseConfig.ownerId,
+      householdName: baseConfig.householdName,
+      currency: baseConfig.currency,
+      sharedWithEmail: baseConfig.sharedWithEmail,
+      seededDemo: baseConfig.seededDemo,
+      holder1Name: inherited.holder1Name,
+      holder1Income: inherited.holder1Income,
+      holder1PayPeriods: inherited.holder1PayPeriods,
+      holder1ExtraReserve: inherited.holder1ExtraReserve,
+      holder1PersonalBudget: inherited.holder1PersonalBudget,
+      holder2Name: inherited.holder2Name,
+      holder2Income: inherited.holder2Income,
+      holder2PayPeriods: inherited.holder2PayPeriods,
+      holder2ExtraReserve: inherited.holder2ExtraReserve,
+      holder2PersonalBudget: inherited.holder2PersonalBudget,
+      commonPctTarget: inherited.commonPctTarget,
+      splitMode: inherited.splitMode,
+      mortgageMonthly: inherited.mortgageMonthly,
+      loansMonthly: inherited.loansMonthly,
+      utilitiesMonthly: inherited.utilitiesMonthly,
+      fixedBillsMonthly: inherited.fixedBillsMonthly,
+      weeklyGroceriesBudget: inherited.weeklyGroceriesBudget,
+      investmentMonthly: inherited.investmentMonthly,
+      commonSavingsMonthly: inherited.commonSavingsMonthly,
+      diningDaysPerMonth: inherited.diningDaysPerMonth,
+      diningPricePerDay: inherited.diningPricePerDay,
+      morningClubDays: inherited.morningClubDays,
+      morningClubPricePerDay: inherited.morningClubPricePerDay,
+      extracurricularCount: inherited.extracurricularCount,
+      extracurricularPrice: inherited.extracurricularPrice,
+      otherChildrenMonthly: inherited.otherChildrenMonthly,
+    },
+    sourceMonthKey: inherited.monthKey,
+    isExactSnapshot: Boolean(exact),
+  };
 }

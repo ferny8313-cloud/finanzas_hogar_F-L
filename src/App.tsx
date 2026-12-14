@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { LogOut, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LogOut, Plus } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import {
   createAnnualBill,
@@ -18,21 +18,26 @@ import {
   importTransactionsBatch,
   listAnnualBills,
   listExtraPays,
+  listMonthlySnapshots,
   listTransactions,
   resetHouseholdAmounts,
   resolveHouseholdContext,
   saveHouseholdConfig,
+  saveMonthlySnapshot,
   updateSharedPartnerEmail,
   updateTransaction,
   type TicketInput,
 } from './services/financeService';
 import {
   getCurrentMonthKey,
+  resolveEffectiveMonthConfig,
+  shiftMonthKey,
   type AnnualBill,
   type BillFrequency,
   type CurrencyCode,
   type ExtraPaycheck,
   type HouseholdConfig,
+  type MonthlySnapshot,
   type TicketTransaction,
 } from './types/finance';
 import { PanelSevenAccounts } from './components/PanelSevenAccounts';
@@ -61,6 +66,7 @@ export default function App() {
   const [householdUid, setHouseholdUid] = useState<string | null>(null);
   const [isSharedPartner, setIsSharedPartner] = useState(false);
   const [config, setConfig] = useState<HouseholdConfig | null>(null);
+  const [monthlySnapshots, setMonthlySnapshots] = useState<MonthlySnapshot[]>([]);
   const [transactions, setTransactions] = useState<TicketTransaction[]>([]);
   const [annualBills, setAnnualBills] = useState<AnnualBill[]>([]);
   const [extraPays, setExtraPays] = useState<ExtraPaycheck[]>([]);
@@ -102,14 +108,16 @@ export default function App() {
         }
       }
 
-      const [txList, billList, extraList] = await Promise.all([
+      const [txList, billList, extraList, snapshotList] = await Promise.all([
         listTransactions(targetUid),
         listAnnualBills(targetUid),
         listExtraPays(targetUid),
+        listMonthlySnapshots(targetUid),
       ]);
       setHouseholdUid(targetUid);
       setIsSharedPartner(shared);
       setConfig(cfg);
+      setMonthlySnapshots(snapshotList);
       setTransactions(txList);
       setAnnualBills(billList);
       setExtraPays(extraList);
@@ -126,6 +134,7 @@ export default function App() {
       setHouseholdUid(null);
       setIsSharedPartner(false);
       setConfig(null);
+      setMonthlySnapshots([]);
       setTransactions([]);
       setAnnualBills([]);
       setExtraPays([]);
@@ -133,6 +142,11 @@ export default function App() {
     }
     void loadAll(user);
   }, [authReady, user, loadAll]);
+
+  const effectiveMonth = useMemo(() => {
+    if (!config) return null;
+    return resolveEffectiveMonthConfig(config, monthlySnapshots, selectedMonth);
+  }, [config, monthlySnapshots, selectedMonth]);
 
   const handleSignIn = async () => {
     setAuthError(null);
@@ -153,17 +167,68 @@ export default function App() {
     await signOut(auth);
   };
 
+  const upsertSnapshotState = (saved: MonthlySnapshot) => {
+    setMonthlySnapshots((prev) => {
+      const filtered = prev.filter((s) => s.monthKey !== saved.monthKey);
+      return [...filtered, saved].sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    });
+  };
+
+  const shouldUpdateBaseConfig = (monthKey: string) => {
+    if (!config) return false;
+    const baseIsBlank =
+      config.holder1Income === 0 &&
+      config.holder2Income === 0 &&
+      config.mortgageMonthly === 0 &&
+      config.loansMonthly === 0 &&
+      config.utilitiesMonthly === 0;
+    const isEarliestOrOnly = monthlySnapshots.every((s) => s.monthKey >= monthKey);
+    return baseIsBlank || (isEarliestOrOnly && monthKey <= getCurrentMonthKey());
+  };
+
   const handleSaveConfig = async (next: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'>) => {
     if (!user || !householdUid) return;
-    await saveHouseholdConfig(householdUid, next);
-    setConfig((prev) => (prev ? { ...prev, ...next } : prev));
+    const alsoBase = shouldUpdateBaseConfig(selectedMonth);
+    const saved = await saveMonthlySnapshot(householdUid, selectedMonth, next, alsoBase);
+    upsertSnapshotState(saved);
+    if (alsoBase) {
+      setConfig((prev) => (prev ? { ...prev, ...next } : prev));
+    }
   };
 
   const handleResetAmounts = async () => {
-    if (!user || !householdUid || !config) return;
+    if (!user || !householdUid || !config || !effectiveMonth) return;
     setSeeding(true);
     try {
-      await resetHouseholdAmounts(householdUid, config.sharedWithEmail);
+      const zeroConfig: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'> = {
+        ...effectiveMonth.config,
+        holder1Income: 0,
+        holder1ExtraReserve: 0,
+        holder1PersonalBudget: 0,
+        holder2Income: 0,
+        holder2ExtraReserve: 0,
+        holder2PersonalBudget: 0,
+        mortgageMonthly: 0,
+        loansMonthly: 0,
+        utilitiesMonthly: 0,
+        fixedBillsMonthly: 0,
+        weeklyGroceriesBudget: 0,
+        investmentMonthly: 0,
+        commonSavingsMonthly: 0,
+        diningDaysPerMonth: 0,
+        diningPricePerDay: 0,
+        morningClubDays: 0,
+        morningClubPricePerDay: 0,
+        extracurricularCount: 0,
+        extracurricularPrice: 0,
+        otherChildrenMonthly: 0,
+      };
+      const alsoBase = monthlySnapshots.length <= 1 || shouldUpdateBaseConfig(selectedMonth);
+      const saved = await saveMonthlySnapshot(householdUid, selectedMonth, zeroConfig, false);
+      if (alsoBase) {
+        await resetHouseholdAmounts(householdUid, config.sharedWithEmail);
+      }
+      upsertSnapshotState(saved);
       await loadAll(user);
     } finally {
       setSeeding(false);
@@ -206,29 +271,30 @@ export default function App() {
   };
 
   const handleUpdateSchool = async (payload: SchoolUpdatePayload) => {
-    if (!user || !householdUid || !config) return;
+    if (!user || !householdUid || !effectiveMonth) return;
+    const active = effectiveMonth.config;
     const next = {
-      householdName: config.householdName,
-      currency: config.currency,
-      holder1Name: config.holder1Name,
-      holder1Income: config.holder1Income,
-      holder1PayPeriods: config.holder1PayPeriods,
-      holder1ExtraReserve: config.holder1ExtraReserve,
-      holder1PersonalBudget: config.holder1PersonalBudget,
-      holder2Name: config.holder2Name,
-      holder2Income: config.holder2Income,
-      holder2PayPeriods: config.holder2PayPeriods,
-      holder2ExtraReserve: config.holder2ExtraReserve,
-      holder2PersonalBudget: config.holder2PersonalBudget,
-      commonPctTarget: config.commonPctTarget,
-      splitMode: config.splitMode,
-      mortgageMonthly: config.mortgageMonthly,
-      loansMonthly: config.loansMonthly,
-      utilitiesMonthly: config.utilitiesMonthly,
-      fixedBillsMonthly: config.fixedBillsMonthly,
-      weeklyGroceriesBudget: config.weeklyGroceriesBudget,
-      investmentMonthly: config.investmentMonthly,
-      commonSavingsMonthly: config.commonSavingsMonthly,
+      householdName: active.householdName,
+      currency: active.currency,
+      holder1Name: active.holder1Name,
+      holder1Income: active.holder1Income,
+      holder1PayPeriods: active.holder1PayPeriods,
+      holder1ExtraReserve: active.holder1ExtraReserve,
+      holder1PersonalBudget: active.holder1PersonalBudget,
+      holder2Name: active.holder2Name,
+      holder2Income: active.holder2Income,
+      holder2PayPeriods: active.holder2PayPeriods,
+      holder2ExtraReserve: active.holder2ExtraReserve,
+      holder2PersonalBudget: active.holder2PersonalBudget,
+      commonPctTarget: active.commonPctTarget,
+      splitMode: active.splitMode,
+      mortgageMonthly: active.mortgageMonthly,
+      loansMonthly: active.loansMonthly,
+      utilitiesMonthly: active.utilitiesMonthly,
+      fixedBillsMonthly: active.fixedBillsMonthly,
+      weeklyGroceriesBudget: active.weeklyGroceriesBudget,
+      investmentMonthly: active.investmentMonthly,
+      commonSavingsMonthly: active.commonSavingsMonthly,
       diningDaysPerMonth: payload.diningDaysPerMonth,
       diningPricePerDay: payload.diningPricePerDay,
       morningClubDays: payload.morningClubDays,
@@ -236,10 +302,14 @@ export default function App() {
       extracurricularCount: payload.extracurricularCount,
       extracurricularPrice: payload.extracurricularPrice,
       otherChildrenMonthly: payload.otherChildrenMonthly,
-      sharedWithEmail: config.sharedWithEmail,
+      sharedWithEmail: active.sharedWithEmail,
     };
-    await saveHouseholdConfig(householdUid, next);
-    setConfig((prev) => (prev ? { ...prev, ...next } : prev));
+    const alsoBase = shouldUpdateBaseConfig(selectedMonth);
+    const saved = await saveMonthlySnapshot(householdUid, selectedMonth, next, alsoBase);
+    upsertSnapshotState(saved);
+    if (alsoBase) {
+      setConfig((prev) => (prev ? { ...prev, ...next } : prev));
+    }
   };
 
   const handleCreateExtraPay = async (input: Omit<ExtraPaycheck, 'id' | 'ownerId'>) => {
@@ -392,14 +462,34 @@ export default function App() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <input
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-              aria-label="Mes activo"
-              className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-2.5 font-mono text-xs tabular-nums text-white focus:border-blue-500 focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}
+                aria-label="Mes anterior"
+                title="Mes anterior"
+                className="flex h-9 w-8 items-center justify-center text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                aria-label="Mes activo"
+                className="h-9 bg-transparent px-1.5 font-mono text-xs tabular-nums text-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, 1))}
+                aria-label="Mes siguiente"
+                title="Mes siguiente"
+                className="flex h-9 w-8 items-center justify-center text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -448,7 +538,7 @@ export default function App() {
       </nav>
 
       <main className="mx-auto max-w-[1160px] px-5 py-6">
-        {loading || !config ? (
+        {loading || !effectiveMonth ? (
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {[1, 2, 3, 4].map((i) => (
@@ -461,10 +551,12 @@ export default function App() {
           <>
             {activeTab === 'panel' && (
               <PanelSevenAccounts
-                config={config}
+                config={effectiveMonth.config}
                 annualBills={annualBills}
                 transactions={transactions}
                 selectedMonth={selectedMonth}
+                sourceMonthKey={effectiveMonth.sourceMonthKey}
+                isExactSnapshot={effectiveMonth.isExactSnapshot}
                 seeding={seeding}
                 onSaveConfig={handleSaveConfig}
                 onResetAmounts={handleResetAmounts}
@@ -474,7 +566,7 @@ export default function App() {
 
             {activeTab === 'presupuesto' && (
               <TicketsBudgetTab
-                config={config}
+                config={effectiveMonth.config}
                 annualBills={annualBills}
                 transactions={transactions}
                 selectedMonth={selectedMonth}
@@ -492,7 +584,7 @@ export default function App() {
 
             {activeTab === 'extras' && (
               <ExtraPaysTab
-                config={config}
+                config={effectiveMonth.config}
                 extraPays={extraPays}
                 onCreateExtraPay={handleCreateExtraPay}
                 onDeleteExtraPay={handleDeleteExtraPay}
@@ -501,7 +593,7 @@ export default function App() {
 
             {activeTab === 'anuales' && (
               <AnnualBillsDiningTab
-                config={config}
+                config={effectiveMonth.config}
                 annualBills={annualBills}
                 onCreateBill={handleCreateBill}
                 onDeleteBill={handleDeleteBill}
@@ -511,7 +603,7 @@ export default function App() {
 
             {activeTab === 'datos' && (
               <BackupConfigTab
-                config={config}
+                config={effectiveMonth.config}
                 transactions={transactions}
                 annualBills={annualBills}
                 extraPays={extraPays}
@@ -525,12 +617,12 @@ export default function App() {
         )}
       </main>
 
-      {config && (
+      {effectiveMonth && (
         <TransactionModal
           isOpen={modalOpen}
           editingTransaction={editingTx}
-          holder1Name={config.holder1Name}
-          holder2Name={config.holder2Name}
+          holder1Name={effectiveMonth.config.holder1Name}
+          holder2Name={effectiveMonth.config.holder2Name}
           onClose={() => {
             setModalOpen(false);
             setEditingTx(null);

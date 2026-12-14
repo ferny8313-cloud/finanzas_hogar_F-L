@@ -22,6 +22,7 @@ import {
   type ExtraPaycheck,
   type HolderOption,
   type HouseholdConfig,
+  type MonthlySnapshot,
   type PaidByOption,
   type PaymentMethod,
   type PayPeriods,
@@ -275,6 +276,143 @@ export async function updateSharedPartnerEmail(
     return cleanEmail;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${ownerUid}`);
+  }
+}
+
+// --- Monthly Snapshots (salarios y gastos fijos por mes heredables a meses futuros) ---
+
+export async function listMonthlySnapshots(uid: string): Promise<MonthlySnapshot[]> {
+  const path = `users/${uid}/monthlySnapshots`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(120));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const mortgageMonthly = Number(data.mortgageMonthly ?? 0);
+        const loansMonthly = Number(data.loansMonthly ?? 0);
+        const utilitiesMonthly = Number(data.utilitiesMonthly ?? 0);
+        return {
+          monthKey: String(data.monthKey ?? d.id),
+          ownerId: String(data.ownerId ?? uid),
+          holder1Name: String(data.holder1Name ?? BLANK_DEFAULT_CONFIG.holder1Name),
+          holder1Income: Number(data.holder1Income ?? 0),
+          holder1PayPeriods: (data.holder1PayPeriods === 14 ? 14 : 12) as PayPeriods,
+          holder1ExtraReserve: Number(data.holder1ExtraReserve ?? 0),
+          holder1PersonalBudget: Number(data.holder1PersonalBudget ?? 0),
+          holder2Name: String(data.holder2Name ?? BLANK_DEFAULT_CONFIG.holder2Name),
+          holder2Income: Number(data.holder2Income ?? 0),
+          holder2PayPeriods: (data.holder2PayPeriods === 12 ? 12 : 14) as PayPeriods,
+          holder2ExtraReserve: Number(data.holder2ExtraReserve ?? 0),
+          holder2PersonalBudget: Number(data.holder2PersonalBudget ?? 0),
+          commonPctTarget: Number(data.commonPctTarget ?? BLANK_DEFAULT_CONFIG.commonPctTarget),
+          splitMode: (data.splitMode === 'equal' ? 'equal' : 'proportional') as SplitMode,
+          mortgageMonthly,
+          loansMonthly,
+          utilitiesMonthly,
+          fixedBillsMonthly: Number(
+            data.fixedBillsMonthly ?? mortgageMonthly + loansMonthly + utilitiesMonthly
+          ),
+          weeklyGroceriesBudget: Number(data.weeklyGroceriesBudget ?? 0),
+          investmentMonthly: Number(data.investmentMonthly ?? 0),
+          commonSavingsMonthly: Number(data.commonSavingsMonthly ?? 0),
+          diningDaysPerMonth: Number(data.diningDaysPerMonth ?? 0),
+          diningPricePerDay: Number(data.diningPricePerDay ?? 0),
+          morningClubDays: Number(data.morningClubDays ?? 0),
+          morningClubPricePerDay: Number(data.morningClubPricePerDay ?? 0),
+          extracurricularCount: Number(data.extracurricularCount ?? 0),
+          extracurricularPrice: Number(data.extracurricularPrice ?? 0),
+          otherChildrenMonthly: Number(data.otherChildrenMonthly ?? 0),
+        };
+      })
+      .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveMonthlySnapshot(
+  uid: string,
+  monthKey: string,
+  config: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'>,
+  alsoUpdateBase: boolean
+): Promise<MonthlySnapshot> {
+  if (!FIELD_LIMITS.monthKeyPattern.test(monthKey)) {
+    throw new Error('Mes inválido.');
+  }
+
+  const clamp = (val: number, max: number) =>
+    Math.max(0, Math.min(max, Math.round((Number(val) || 0) * 100) / 100));
+
+  const mortgageMonthly = clamp(config.mortgageMonthly, 1000000);
+  const loansMonthly = clamp(config.loansMonthly, 1000000);
+  const utilitiesMonthly = clamp(config.utilitiesMonthly, 1000000);
+  const fixedBillsMonthly =
+    Math.round((mortgageMonthly + loansMonthly + utilitiesMonthly) * 100) / 100;
+
+  const cleanFields = {
+    holder1Name: config.holder1Name.trim().slice(0, FIELD_LIMITS.holderNameMax) || 'Titular 1',
+    holder1Income: clamp(config.holder1Income, FIELD_LIMITS.maxAmount),
+    holder1PayPeriods: (config.holder1PayPeriods === 14 ? 14 : 12) as PayPeriods,
+    holder1ExtraReserve: clamp(config.holder1ExtraReserve, 1000000),
+    holder1PersonalBudget: clamp(config.holder1PersonalBudget, 1000000),
+    holder2Name: config.holder2Name.trim().slice(0, FIELD_LIMITS.holderNameMax) || 'Titular 2',
+    holder2Income: clamp(config.holder2Income, FIELD_LIMITS.maxAmount),
+    holder2PayPeriods: (config.holder2PayPeriods === 12 ? 12 : 14) as PayPeriods,
+    holder2ExtraReserve: clamp(config.holder2ExtraReserve, 1000000),
+    holder2PersonalBudget: clamp(config.holder2PersonalBudget, 1000000),
+    commonPctTarget: clamp(config.commonPctTarget, 100),
+    splitMode: (config.splitMode === 'equal' ? 'equal' : 'proportional') as SplitMode,
+    mortgageMonthly,
+    loansMonthly,
+    utilitiesMonthly,
+    fixedBillsMonthly,
+    weeklyGroceriesBudget: clamp(config.weeklyGroceriesBudget, 100000),
+    investmentMonthly: clamp(config.investmentMonthly, 1000000),
+    commonSavingsMonthly: clamp(config.commonSavingsMonthly, 1000000),
+    diningDaysPerMonth: clamp(config.diningDaysPerMonth, 62),
+    diningPricePerDay: clamp(config.diningPricePerDay, 1000),
+    morningClubDays: clamp(config.morningClubDays, 62),
+    morningClubPricePerDay: clamp(config.morningClubPricePerDay, 1000),
+    extracurricularCount: Math.round(clamp(config.extracurricularCount, 30)),
+    extracurricularPrice: clamp(config.extracurricularPrice, 10000),
+    otherChildrenMonthly: clamp(config.otherChildrenMonthly, 1000000),
+  };
+
+  const snapPath = `users/${uid}/monthlySnapshots/${monthKey}`;
+  const snapRef = doc(db, 'users', uid, 'monthlySnapshots', monthKey);
+
+  try {
+    const existingSnap = await getDoc(snapRef);
+    if (existingSnap.exists()) {
+      await updateDoc(snapRef, {
+        ...cleanFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(snapRef, {
+        ownerId: uid,
+        monthKey,
+        ...cleanFields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (alsoUpdateBase) {
+      await saveHouseholdConfig(uid, {
+        ...config,
+        ...cleanFields,
+      });
+    }
+
+    return {
+      ownerId: uid,
+      monthKey,
+      ...cleanFields,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, snapPath);
   }
 }
 

@@ -16,6 +16,8 @@ interface PanelSevenAccountsProps {
   annualBills: AnnualBill[];
   transactions: TicketTransaction[];
   selectedMonth: string;
+  sourceMonthKey: string | null;
+  isExactSnapshot: boolean;
   seeding: boolean;
   onSaveConfig: (next: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'>) => Promise<void>;
   onResetAmounts: () => Promise<void>;
@@ -27,6 +29,8 @@ export function PanelSevenAccounts({
   annualBills,
   transactions,
   selectedMonth,
+  sourceMonthKey,
+  isExactSnapshot,
   seeding,
   onSaveConfig,
   onResetAmounts,
@@ -99,7 +103,8 @@ export function PanelSevenAccounts({
       otherChildrenMonthly: config.otherChildrenMonthly,
       sharedWithEmail: config.sharedWithEmail,
     });
-  }, [config]);
+    setSavedNotice(false);
+  }, [config, selectedMonth]);
 
   const previewConfig: HouseholdConfig = {
     ownerId: config.ownerId,
@@ -464,6 +469,14 @@ export function PanelSevenAccounts({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               Ajusta las nóminas reales, pagas, reserva remunerada de paga extra, las 5 partidas de gasto conjunto y las cuentas de ahorro/inversión.
+            </p>
+            <p className="mt-1 text-xs font-medium text-blue-700">
+              Mes activo: <span className="capitalize">{formatMonthLabel(selectedMonth)}</span> ·{' '}
+              {isExactSnapshot
+                ? 'Guardado en este mes (los meses siguientes heredan estos importes).'
+                : sourceMonthKey
+                  ? `Salarios y pagos fijos heredados de ${formatMonthLabel(sourceMonthKey)}. Si los modificas aquí, quedarán fijos desde este mes en adelante.`
+                  : 'Los salarios y gastos fijos que guardes se mantendrán fijos al cambiar a meses siguientes.'}
             </p>
           </div>
           <div className="flex items-center gap-3">
