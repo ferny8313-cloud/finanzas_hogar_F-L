@@ -14,12 +14,16 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  DEFAULT_OPENING_BALANCES,
   FIELD_LIMITS,
   getCurrentMonthKey,
+  type AccountOpeningBalances,
   type AnnualBill,
   type BillFrequency,
   type CurrencyCode,
   type ExtraPaycheck,
+  type FixedExpenseGroup,
+  type FixedExpenseItem,
   type HolderOption,
   type HouseholdConfig,
   type MonthlySnapshot,
@@ -30,6 +34,56 @@ import {
   type TicketTransaction,
   type TransactionType,
 } from '../types/finance';
+
+function parseFixedItems(raw: unknown): FixedExpenseItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .slice(0, 30)
+    .map((entry, idx) => {
+      const obj = (entry ?? {}) as Record<string, unknown>;
+      const group: FixedExpenseGroup = obj.group === 'loans' ? 'loans' : 'utilities';
+      const name = String(obj.name ?? '').trim().slice(0, 60);
+      const amount = Math.max(0, Math.min(1000000, Math.round((Number(obj.amount) || 0) * 100) / 100));
+      const id = String(obj.id ?? `item-${idx}`).trim().slice(0, 64) || `item-${idx}`;
+      if (!name) return null;
+      return { id, name, amount, group };
+    })
+    .filter((item): item is FixedExpenseItem => item !== null);
+}
+
+function sanitizeFixedItemsForSave(items?: FixedExpenseItem[]): FixedExpenseItem[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .slice(0, 30)
+    .map((item, idx) => {
+      const name = item.name.trim().slice(0, 60);
+      if (!name) return null;
+      const id = item.id.trim().slice(0, 64) || `fx-${idx}`;
+      const amount = Math.max(0, Math.min(1000000, Math.round((Number(item.amount) || 0) * 100) / 100));
+      const group: FixedExpenseGroup = item.group === 'loans' ? 'loans' : 'utilities';
+      return { id, name, amount, group };
+    })
+    .filter((item): item is FixedExpenseItem => item !== null);
+}
+
+function sanitizeOpeningBalances(raw: unknown): AccountOpeningBalances {
+  const obj = (raw ?? {}) as Record<string, unknown>;
+  const clampBal = (v: unknown) =>
+    Math.max(0, Math.min(10000000, Math.round((Number(v) || 0) * 100) / 100));
+  return {
+    jointExpenses: clampBal(obj.jointExpenses),
+    annualBills: clampBal(obj.annualBills),
+    commonSavings: clampBal(obj.commonSavings),
+    investment: clampBal(obj.investment),
+    personal1: clampBal(obj.personal1),
+    personal2: clampBal(obj.personal2),
+  };
+}
+
+function parseOpeningBalances(raw: unknown): AccountOpeningBalances | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return sanitizeOpeningBalances(raw);
+}
 
 export const BLANK_DEFAULT_CONFIG: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'> = {
   householdName: 'Mi Hogar',
@@ -60,6 +114,7 @@ export const BLANK_DEFAULT_CONFIG: Omit<HouseholdConfig, 'ownerId' | 'seededDemo
   extracurricularCount: 0,
   extracurricularPrice: 0,
   otherChildrenMonthly: 0,
+  fixedItems: [],
   sharedWithEmail: '',
 };
 
@@ -149,6 +204,8 @@ export async function ensureHouseholdConfig(uid: string): Promise<HouseholdConfi
         extracurricularCount: Number(d.extracurricularCount ?? 0),
         extracurricularPrice: Number(d.extracurricularPrice ?? 0),
         otherChildrenMonthly: Number(d.otherChildrenMonthly ?? 0),
+        fixedItems: parseFixedItems(d.fixedItems),
+        openingBalances: parseOpeningBalances(d.openingBalances),
         sharedWithEmail: String(d.sharedWithEmail ?? '').trim().toLowerCase(),
         seededDemo: Boolean(d.seededDemo),
       };
@@ -177,8 +234,18 @@ export async function saveHouseholdConfig(
     Math.max(0, Math.min(max, Math.round((Number(val) || 0) * 100) / 100));
 
   const mortgageMonthly = clamp(config.mortgageMonthly, 1000000);
-  const loansMonthly = clamp(config.loansMonthly, 1000000);
-  const utilitiesMonthly = clamp(config.utilitiesMonthly, 1000000);
+  const fixedItems = sanitizeFixedItemsForSave(config.fixedItems);
+  const hasExplicitFixedItems = Array.isArray(config.fixedItems);
+  const loansMonthly = hasExplicitFixedItems
+    ? Math.round(
+        fixedItems.filter((i) => i.group === 'loans').reduce((s, i) => s + i.amount, 0) * 100
+      ) / 100
+    : clamp(config.loansMonthly, 1000000);
+  const utilitiesMonthly = hasExplicitFixedItems
+    ? Math.round(
+        fixedItems.filter((i) => i.group === 'utilities').reduce((s, i) => s + i.amount, 0) * 100
+      ) / 100
+    : clamp(config.utilitiesMonthly, 1000000);
   const fixedBillsMonthly =
     Math.round((mortgageMonthly + loansMonthly + utilitiesMonthly) * 100) / 100;
 
@@ -212,9 +279,30 @@ export async function saveHouseholdConfig(
       extracurricularCount: Math.round(clamp(config.extracurricularCount, 30)),
       extracurricularPrice: clamp(config.extracurricularPrice, 10000),
       otherChildrenMonthly: clamp(config.otherChildrenMonthly, 1000000),
+      ...(hasExplicitFixedItems ? { fixedItems } : {}),
+      ...(config.openingBalances
+        ? { openingBalances: sanitizeOpeningBalances(config.openingBalances) }
+        : {}),
       sharedWithEmail: (config.sharedWithEmail ?? '').trim().toLowerCase().slice(0, 120),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveOpeningBalances(
+  uid: string,
+  balances: AccountOpeningBalances
+): Promise<AccountOpeningBalances> {
+  const clean = sanitizeOpeningBalances(balances ?? DEFAULT_OPENING_BALANCES);
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      openingBalances: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -323,6 +411,7 @@ export async function listMonthlySnapshots(uid: string): Promise<MonthlySnapshot
           extracurricularCount: Number(data.extracurricularCount ?? 0),
           extracurricularPrice: Number(data.extracurricularPrice ?? 0),
           otherChildrenMonthly: Number(data.otherChildrenMonthly ?? 0),
+          fixedItems: parseFixedItems(data.fixedItems),
         };
       })
       .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
@@ -345,8 +434,18 @@ export async function saveMonthlySnapshot(
     Math.max(0, Math.min(max, Math.round((Number(val) || 0) * 100) / 100));
 
   const mortgageMonthly = clamp(config.mortgageMonthly, 1000000);
-  const loansMonthly = clamp(config.loansMonthly, 1000000);
-  const utilitiesMonthly = clamp(config.utilitiesMonthly, 1000000);
+  const hasExplicitFixedItems = Array.isArray(config.fixedItems);
+  const fixedItems = sanitizeFixedItemsForSave(config.fixedItems);
+  const loansMonthly = hasExplicitFixedItems
+    ? Math.round(
+        fixedItems.filter((i) => i.group === 'loans').reduce((s, i) => s + i.amount, 0) * 100
+      ) / 100
+    : clamp(config.loansMonthly, 1000000);
+  const utilitiesMonthly = hasExplicitFixedItems
+    ? Math.round(
+        fixedItems.filter((i) => i.group === 'utilities').reduce((s, i) => s + i.amount, 0) * 100
+      ) / 100
+    : clamp(config.utilitiesMonthly, 1000000);
   const fixedBillsMonthly =
     Math.round((mortgageMonthly + loansMonthly + utilitiesMonthly) * 100) / 100;
 
@@ -377,6 +476,7 @@ export async function saveMonthlySnapshot(
     extracurricularCount: Math.round(clamp(config.extracurricularCount, 30)),
     extracurricularPrice: clamp(config.extracurricularPrice, 10000),
     otherChildrenMonthly: clamp(config.otherChildrenMonthly, 1000000),
+    ...(hasExplicitFixedItems ? { fixedItems } : {}),
   };
 
   const snapPath = `users/${uid}/monthlySnapshots/${monthKey}`;
@@ -597,6 +697,32 @@ export async function createAnnualBill(
   }
 }
 
+export async function updateAnnualBill(
+  uid: string,
+  billId: string,
+  input: { name: string; amount: number; frequency: BillFrequency; dueMonth: string; category: string }
+): Promise<void> {
+  const path = `users/${uid}/annualBills/${billId}`;
+  const name = input.name.trim().slice(0, FIELD_LIMITS.billNameMax);
+  const amount = Math.round(Number(input.amount) * 100) / 100;
+  if (!name || !Number.isFinite(amount) || amount <= 0 || amount > FIELD_LIMITS.maxBillAmount) {
+    throw new Error('Indica el concepto y un importe válido mayor que 0.');
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'annualBills', billId), {
+      name,
+      amount,
+      frequency: input.frequency,
+      dueMonth: input.dueMonth.trim().slice(0, FIELD_LIMITS.dueMonthMax) || 'Enero',
+      category: input.category.trim().slice(0, FIELD_LIMITS.categoryMax) || 'Otros',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteAnnualBill(uid: string, billId: string): Promise<void> {
   const path = `users/${uid}/annualBills/${billId}`;
   try {
@@ -710,6 +836,7 @@ export async function resetHouseholdAmounts(
       extracurricularCount: 0,
       extracurricularPrice: 0,
       otherChildrenMonthly: 0,
+      fixedItems: [],
       sharedWithEmail: sharedWithEmail.trim().toLowerCase().slice(0, 120),
       seededDemo: false,
       updatedAt: serverTimestamp(),

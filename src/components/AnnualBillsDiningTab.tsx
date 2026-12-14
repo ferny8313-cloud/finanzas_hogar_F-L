@@ -1,10 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   ANNUAL_BILL_CATEGORIES,
   FIELD_LIMITS,
   formatMoney,
+  getBillOutflowInMonthIndex,
   getFrequencyDivisor,
+  isBillDueInMonthIndex,
+  MONTH_NAMES,
   type AnnualBill,
   type BillFrequency,
   type HouseholdConfig,
@@ -30,24 +33,38 @@ interface AnnualBillsDiningTabProps {
     dueMonth: string;
     category: string;
   }) => Promise<void>;
+  onUpdateBill: (
+    billId: string,
+    input: {
+      name: string;
+      amount: number;
+      frequency: BillFrequency;
+      dueMonth: string;
+      category: string;
+    }
+  ) => Promise<void>;
   onDeleteBill: (billId: string) => Promise<void>;
   onUpdateSchool: (payload: SchoolUpdatePayload) => Promise<void>;
 }
 
 const FREQUENCIES: BillFrequency[] = ['Anual', 'Semestral', 'Trimestral', 'Bimestral'];
+const VARIED_MONTH_OPTION = 'Varios meses';
+const DUE_MONTH_OPTIONS: string[] = [...MONTH_NAMES, VARIED_MONTH_OPTION];
 
 export function AnnualBillsDiningTab({
   config,
   annualBills,
   onCreateBill,
+  onUpdateBill,
   onDeleteBill,
   onUpdateSchool,
 }: AnnualBillsDiningTabProps) {
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [frequency, setFrequency] = useState<BillFrequency>('Anual');
-  const [dueMonth, setDueMonth] = useState('Anual');
-  const [category] = useState<string>(ANNUAL_BILL_CATEGORIES[0]);
+  const [dueMonth, setDueMonth] = useState<string>(MONTH_NAMES[0]);
+  const [category, setCategory] = useState<string>(ANNUAL_BILL_CATEGORIES[0]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,13 +102,66 @@ export function AnnualBillsDiningTab({
   );
   const totalAnnualized = totalMonthlyProvision * 12;
 
+  const monthlySchedule = useMemo(() => {
+    const openingAnnual = config.openingBalances?.annualBills ?? 0;
+    let running = openingAnnual;
+    let minBalance = openingAnnual;
+    let minMonth = MONTH_NAMES[0] as string;
+
+    const byMonth = MONTH_NAMES.map((month, idx) => {
+      const bills = annualBills.filter((b) => isBillDueInMonthIndex(b, idx));
+      const scheduledTotal = Math.round(bills.reduce((sum, b) => sum + b.amount, 0) * 100) / 100;
+      const outflowTotal =
+        Math.round(
+          annualBills.reduce((sum, b) => sum + getBillOutflowInMonthIndex(b, idx), 0) * 100
+        ) / 100;
+      running = Math.round((running + totalMonthlyProvision - outflowTotal) * 100) / 100;
+      if (running < minBalance) {
+        minBalance = running;
+        minMonth = month;
+      }
+      return {
+        month,
+        bills,
+        total: scheduledTotal,
+        endBalance: running,
+      };
+    });
+
+    const unscheduled = annualBills.filter(
+      (b) => !MONTH_NAMES.some((m) => m.toLowerCase() === b.dueMonth.trim().toLowerCase())
+    );
+
+    return { byMonth, unscheduled, minBalance, minMonth, openingAnnual };
+  }, [annualBills, config.openingBalances?.annualBills, totalMonthlyProvision]);
+
   const diningTotal = Math.round(diningDays * diningPrice * 100) / 100;
   const morningClubTotal = Math.round(morningDays * morningPrice * 100) / 100;
   const extracurricularTotal = Math.round(extraCount * extraPrice * 100) / 100;
   const schoolTotal = Math.round((diningTotal + morningClubTotal + extracurricularTotal) * 100) / 100;
   const totalChildren = Math.round((schoolTotal + otherChildren) * 100) / 100;
 
-  const handleAddBill = async (e: FormEvent<HTMLFormElement>) => {
+  const resetBillForm = () => {
+    setEditingBillId(null);
+    setName('');
+    setAmount('');
+    setFrequency('Anual');
+    setDueMonth(MONTH_NAMES[0]);
+    setCategory(ANNUAL_BILL_CATEGORIES[0]);
+    setError(null);
+  };
+
+  const handleStartEditBill = (bill: AnnualBill) => {
+    setEditingBillId(bill.id);
+    setName(bill.name);
+    setAmount(String(bill.amount));
+    setFrequency(bill.frequency);
+    setDueMonth(bill.dueMonth || MONTH_NAMES[0]);
+    setCategory(bill.category || ANNUAL_BILL_CATEGORIES[0]);
+    setError(null);
+  };
+
+  const handleSubmitBill = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     const parsedAmount = Number(amount.replace(',', '.'));
@@ -104,21 +174,33 @@ export function AnnualBillsDiningTab({
       return;
     }
 
+    const payload = {
+      name: name.trim().slice(0, FIELD_LIMITS.billNameMax),
+      amount: parsedAmount,
+      frequency,
+      dueMonth: dueMonth.trim().slice(0, FIELD_LIMITS.dueMonthMax) || MONTH_NAMES[0],
+      category: category.trim().slice(0, FIELD_LIMITS.categoryMax) || ANNUAL_BILL_CATEGORIES[0],
+    };
+
     setSubmitting(true);
     try {
-      await onCreateBill({
-        name: name.trim().slice(0, FIELD_LIMITS.billNameMax),
-        amount: parsedAmount,
-        frequency,
-        dueMonth: dueMonth.trim() || 'Anual',
-        category,
-      });
-      setName('');
-      setAmount('');
+      if (editingBillId) {
+        await onUpdateBill(editingBillId, payload);
+      } else {
+        await onCreateBill(payload);
+      }
+      resetBillForm();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar el recibo.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDeleteBillRow = async (billId: string) => {
+    await onDeleteBill(billId);
+    if (editingBillId === billId) {
+      resetBillForm();
     }
   };
 
@@ -141,6 +223,13 @@ export function AnnualBillsDiningTab({
       setSavingSchool(false);
     }
   };
+
+  const dueMonthSelectOptions = DUE_MONTH_OPTIONS.includes(dueMonth)
+    ? DUE_MONTH_OPTIONS
+    : [dueMonth, ...DUE_MONTH_OPTIONS];
+  const categorySelectOptions = (ANNUAL_BILL_CATEGORIES as readonly string[]).includes(category)
+    ? [...ANNUAL_BILL_CATEGORIES]
+    : [category, ...ANNUAL_BILL_CATEGORIES];
 
   return (
     <div className="space-y-6">
@@ -345,80 +434,135 @@ export function AnnualBillsDiningTab({
           </div>
         </div>
 
-        <form onSubmit={handleAddBill} className="mt-5 grid gap-3 sm:grid-cols-12">
-          <div className="sm:col-span-4">
-            <label htmlFor="bill-name" className="sr-only">
-              Concepto del recibo
-            </label>
-            <input
-              id="bill-name"
-              type="text"
-              maxLength={FIELD_LIMITS.billNameMax}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Seguro Hogar o IBI"
-              className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
-            />
+        <form onSubmit={handleSubmitBill} className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          {editingBillId && (
+            <div className="mb-3 flex items-center justify-between gap-2 text-xs font-medium text-blue-800">
+              <span>Editando recibo existente — ajusta los datos y pulsa Guardar cambios.</span>
+              <button
+                type="button"
+                onClick={resetBillForm}
+                className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Cancelar</span>
+              </button>
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-4">
+              <label htmlFor="bill-name" className="block text-xs font-medium text-slate-600">
+                Concepto del recibo
+              </label>
+              <input
+                id="bill-name"
+                type="text"
+                maxLength={FIELD_LIMITS.billNameMax}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ej. Seguro Hogar o IBI"
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor="bill-category" className="block text-xs font-medium text-slate-600">
+                Categoría
+              </label>
+              <select
+                id="bill-category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              >
+                {categorySelectOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="bill-amount" className="block text-xs font-medium text-slate-600">
+                Importe (€)
+              </label>
+              <input
+                id="bill-amount"
+                type="number"
+                step="0.01"
+                min="1"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="0,00"
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor="bill-freq" className="block text-xs font-medium text-slate-600">
+                Periodicidad
+              </label>
+              <select
+                id="bill-freq"
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value as BillFrequency)}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              >
+                {FREQUENCIES.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="sm:col-span-2">
-            <label htmlFor="bill-amount" className="sr-only">
-              Importe
-            </label>
-            <input
-              id="bill-amount"
-              type="number"
-              step="0.01"
-              min="1"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="Importe"
-              className="h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
-            />
-          </div>
+          <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+            <div className="w-full sm:w-64">
+              <label htmlFor="bill-month" className="block text-xs font-medium text-slate-600">
+                Mes de cobro previsto
+              </label>
+              <select
+                id="bill-month"
+                value={dueMonth}
+                onChange={(e) => setDueMonth(e.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              >
+                {dueMonthSelectOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <div className="sm:col-span-2">
-            <label htmlFor="bill-freq" className="sr-only">
-              Periodicidad
-            </label>
-            <select
-              id="bill-freq"
-              value={frequency}
-              onChange={(e) => setFrequency(e.target.value as BillFrequency)}
-              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
-            >
-              {FREQUENCIES.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label htmlFor="bill-month" className="sr-only">
-              Mes de cobro
-            </label>
-            <input
-              id="bill-month"
-              type="text"
-              maxLength={FIELD_LIMITS.dueMonthMax}
-              value={dueMonth}
-              onChange={(e) => setDueMonth(e.target.value)}
-              placeholder="Mes"
-              className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Añadir</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {editingBillId && (
+                <button
+                  type="button"
+                  onClick={resetBillForm}
+                  disabled={submitting}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap"
+                >
+                  Cancelar
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 text-xs font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                {editingBillId ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                <span>
+                  {submitting
+                    ? 'Guardando...'
+                    : editingBillId
+                      ? 'Guardar cambios'
+                      : 'Añadir recibo'}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
         {error && (
@@ -436,7 +580,7 @@ export function AnnualBillsDiningTab({
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                  <th className="px-4 py-3">Concepto</th>
+                  <th className="px-4 py-3">Concepto y categoría</th>
                   <th className="px-4 py-3">Periodicidad</th>
                   <th className="px-4 py-3">Mes cargo</th>
                   <th className="px-4 py-3 text-right">Importe recibo</th>
@@ -447,21 +591,33 @@ export function AnnualBillsDiningTab({
               <tbody className="divide-y divide-slate-100">
                 {annualBills.map((bill) => {
                   const monthly = bill.amount / getFrequencyDivisor(bill.frequency);
+                  const isEditing = editingBillId === bill.id;
                   return (
-                    <tr key={bill.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-medium text-slate-900">{bill.name}</td>
+                    <tr key={bill.id} className={isEditing ? 'bg-blue-50/60' : 'hover:bg-slate-50'}>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">{bill.name}</div>
+                        <div className="text-xs text-slate-500">{bill.category}</div>
+                      </td>
                       <td className="px-4 py-3 text-xs text-slate-600">{bill.frequency}</td>
-                      <td className="px-4 py-3 text-xs text-slate-500">{bill.dueMonth}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{bill.dueMonth}</td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-800">
                         {formatMoney(bill.amount, config.currency)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-blue-700">
                         {formatMoney(monthly, config.currency)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => void onDeleteBill(bill.id)}
+                          onClick={() => handleStartEditBill(bill)}
+                          aria-label={`Editar ${bill.name}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-blue-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteBillRow(bill.id)}
                           aria-label={`Eliminar ${bill.name}`}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-red-700"
                         >
@@ -475,6 +631,95 @@ export function AnnualBillsDiningTab({
             </table>
           )}
         </div>
+
+        {/* Calendario de cobros anuales */}
+        {annualBills.length > 0 && (
+          <div className="mt-6 border-t border-slate-200 pt-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Calendario mensual de cobros y saldo estimado en cuenta
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Saldo inicial ({formatMoney(monthlySchedule.openingAnnual, config.currency)}) + provisión mensual ({formatMoney(totalMonthlyProvision, config.currency)}/mes) − recibos de cada mes.
+                </p>
+              </div>
+              {monthlySchedule.unscheduled.length > 0 && (
+                <p className="text-xs text-slate-500">
+                  {monthlySchedule.unscheduled.length}{' '}
+                  {monthlySchedule.unscheduled.length === 1 ? 'recibo prorrateado sin mes fijo' : 'recibos prorrateados sin mes fijo'}
+                </p>
+              )}
+            </div>
+
+            {monthlySchedule.minBalance < -0.005 && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                En <span className="font-semibold">{monthlySchedule.minMonth}</span> el saldo bajaría a{' '}
+                <span className="font-mono font-semibold tabular-nums">
+                  {formatMoney(monthlySchedule.minBalance, config.currency)}
+                </span>
+                . Conviene contar con un colchón adicional de al menos{' '}
+                <span className="font-mono font-semibold tabular-nums">
+                  {formatMoney(Math.abs(monthlySchedule.minBalance), config.currency)}
+                </span>{' '}
+                para cubrir los cobros tempranos sin quedar en negativo.
+              </div>
+            )}
+
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+              {monthlySchedule.byMonth.map(({ month, bills, total, endBalance }) => (
+                <div
+                  key={month}
+                  className={`flex flex-col justify-between rounded-lg border p-3 ${
+                    endBalance < -0.005
+                      ? 'border-red-200 bg-red-50/40'
+                      : total > 0
+                        ? 'border-slate-200 bg-slate-50'
+                        : 'border-slate-100 bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">{month}</span>
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums ${
+                          total > 0 ? 'text-slate-900' : 'text-slate-400'
+                        }`}
+                      >
+                        {total > 0 ? `−${formatMoney(total, config.currency)}` : '—'}
+                      </span>
+                    </div>
+                    {bills.length > 0 ? (
+                      <ul className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
+                        {bills.map((b) => (
+                          <li key={b.id} className="flex items-baseline justify-between gap-2 truncate">
+                            <span className="truncate">{b.name}</span>
+                            <span className="shrink-0 font-mono tabular-nums text-slate-500">
+                              {formatMoney(b.amount, config.currency)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-1.5 text-[11px] text-slate-400">Sin cobros asignados</p>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 flex items-baseline justify-between border-t border-slate-200/80 pt-2 text-[11px]">
+                    <span className="text-slate-500">Saldo fin de mes</span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        endBalance < -0.005 ? 'text-red-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatMoney(endBalance, config.currency)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

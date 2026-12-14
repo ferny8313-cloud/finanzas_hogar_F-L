@@ -2,10 +2,56 @@ export type CurrencyCode = 'EUR' | 'USD' | 'MXN';
 export type SplitMode = 'proportional' | 'equal';
 export type PayPeriods = 12 | 14;
 export type TransactionType = 'expense' | 'income';
-export type PaidByOption = 'Cuenta Común' | 'Titular 1' | 'Titular 2';
+export type PaidByOption =
+  | 'Cuenta Común'
+  | 'Titular 1'
+  | 'Titular 2'
+  | 'Ahorro Común'
+  | 'Fondo Inversión';
 export type PaymentMethod = 'Tarjeta' | 'Transferencia' | 'Efectivo' | 'Domiciliación';
 export type BillFrequency = 'Anual' | 'Semestral' | 'Trimestral' | 'Bimestral';
 export type HolderOption = 'Titular 1' | 'Titular 2';
+export type FixedExpenseGroup = 'loans' | 'utilities';
+
+export interface FixedExpenseItem {
+  id: string;
+  name: string;
+  amount: number;
+  group: FixedExpenseGroup;
+}
+
+export interface AccountOpeningBalances {
+  jointExpenses: number;
+  annualBills: number;
+  commonSavings: number;
+  investment: number;
+  personal1: number;
+  personal2: number;
+}
+
+export const DEFAULT_OPENING_BALANCES: AccountOpeningBalances = {
+  jointExpenses: 0,
+  annualBills: 0,
+  commonSavings: 0,
+  investment: 0,
+  personal1: 0,
+  personal2: 0,
+};
+
+export const MONTH_NAMES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+] as const;
 
 export const EXPENSE_CATEGORIES = [
   'Hipotecas',
@@ -15,6 +61,7 @@ export const EXPENSE_CATEGORIES = [
   'Gastos Niños',
   'Personal Titular 1',
   'Personal Titular 2',
+  'Ahorro / Inversión',
   'Otros',
 ] as const;
 
@@ -22,6 +69,7 @@ export const INCOME_CATEGORIES = [
   'Nómina',
   'Paga Extra',
   'Reembolso',
+  'Ahorro / Inversión',
   'Otros ingresos',
 ] as const;
 
@@ -77,6 +125,8 @@ export interface HouseholdConfig {
   extracurricularCount: number;
   extracurricularPrice: number;
   otherChildrenMonthly: number;
+  fixedItems?: FixedExpenseItem[];
+  openingBalances?: AccountOpeningBalances;
   sharedWithEmail: string;
   seededDemo: boolean;
 }
@@ -110,6 +160,7 @@ export interface MonthlySnapshot {
   extracurricularCount: number;
   extracurricularPrice: number;
   otherChildrenMonthly: number;
+  fixedItems?: FixedExpenseItem[];
 }
 
 export interface TicketTransaction {
@@ -224,6 +275,27 @@ export function getFrequencyDivisor(freq: BillFrequency): number {
     case 'Bimestral':
       return 2;
   }
+}
+
+/** Returns true if a bill with dueMonth & frequency has a scheduled charge in monthIndex (0..11). */
+export function isBillDueInMonthIndex(bill: AnnualBill, monthIndex: number): boolean {
+  const dueIdx = MONTH_NAMES.findIndex(
+    (m) => m.toLowerCase() === bill.dueMonth.trim().toLowerCase()
+  );
+  if (dueIdx === -1) return false;
+  const step = getFrequencyDivisor(bill.frequency);
+  return ((monthIndex - dueIdx + 12) % step) === 0;
+}
+
+/** Returns the outflow for a bill in monthIndex (0..11), prorating bills without a fixed month. */
+export function getBillOutflowInMonthIndex(bill: AnnualBill, monthIndex: number): number {
+  const dueIdx = MONTH_NAMES.findIndex(
+    (m) => m.toLowerCase() === bill.dueMonth.trim().toLowerCase()
+  );
+  if (dueIdx === -1) {
+    return bill.amount / getFrequencyDivisor(bill.frequency);
+  }
+  return isBillDueInMonthIndex(bill, monthIndex) ? bill.amount : 0;
 }
 
 function round2(val: number): number {
@@ -509,8 +581,38 @@ export function resolveEffectiveMonthConfig(
       extracurricularCount: inherited.extracurricularCount,
       extracurricularPrice: inherited.extracurricularPrice,
       otherChildrenMonthly: inherited.otherChildrenMonthly,
+      fixedItems: inherited.fixedItems ?? baseConfig.fixedItems,
+      openingBalances: baseConfig.openingBalances,
     },
     sourceMonthKey: inherited.monthKey,
     isExactSnapshot: Boolean(exact),
   };
+}
+
+export function deriveFixedItemsFromConfig(config: {
+  fixedItems?: FixedExpenseItem[];
+  loansMonthly: number;
+  utilitiesMonthly: number;
+}): FixedExpenseItem[] {
+  if (Array.isArray(config.fixedItems)) {
+    return config.fixedItems.map((item) => ({ ...item }));
+  }
+  const derived: FixedExpenseItem[] = [];
+  if (config.loansMonthly > 0) {
+    derived.push({
+      id: 'legacy-loans',
+      name: 'Préstamos fijos',
+      amount: config.loansMonthly,
+      group: 'loans',
+    });
+  }
+  if (config.utilitiesMonthly > 0) {
+    derived.push({
+      id: 'legacy-utilities',
+      name: 'Suministros fijos',
+      amount: config.utilitiesMonthly,
+      group: 'utilities',
+    });
+  }
+  return derived;
 }

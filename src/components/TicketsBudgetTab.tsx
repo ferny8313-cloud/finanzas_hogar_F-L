@@ -10,13 +10,15 @@ import {
   type HouseholdConfig,
   type TicketTransaction,
 } from '../types/finance';
+import type { QuickTicketPreset } from './TransactionModal';
 
 interface TicketsBudgetTabProps {
   config: HouseholdConfig;
   annualBills: AnnualBill[];
   transactions: TicketTransaction[];
   selectedMonth: string;
-  onNewTicket: () => void;
+  isSharedPartner: boolean;
+  onNewTicket: (preset?: QuickTicketPreset) => void;
   onEditTicket: (tx: TicketTransaction) => void;
   onDeleteTicket: (txId: string) => Promise<void>;
 }
@@ -26,6 +28,7 @@ export function TicketsBudgetTab({
   annualBills,
   transactions,
   selectedMonth,
+  isSharedPartner,
   onNewTicket,
   onEditTicket,
   onDeleteTicket,
@@ -67,7 +70,18 @@ export function TicketsBudgetTab({
     const t2 = monthTransactions
       .filter((tx) => tx.type === 'expense' && tx.paidBy === 'Titular 2')
       .reduce((sum, tx) => sum + tx.amount, 0);
-    return { t1: Math.round(t1 * 100) / 100, t2: Math.round(t2 * 100) / 100 };
+    const savingsOut = monthTransactions
+      .filter((tx) => tx.type === 'expense' && tx.paidBy === 'Ahorro Común')
+      .reduce((sum, tx) => sum + tx.amount, 0);
+    const investmentOut = monthTransactions
+      .filter((tx) => tx.type === 'expense' && tx.paidBy === 'Fondo Inversión')
+      .reduce((sum, tx) => sum + tx.amount, 0);
+    return {
+      t1: Math.round(t1 * 100) / 100,
+      t2: Math.round(t2 * 100) / 100,
+      savingsOut: Math.round(savingsOut * 100) / 100,
+      investmentOut: Math.round(investmentOut * 100) / 100,
+    };
   }, [monthTransactions]);
 
   const groceriesMonthlyTarget = summary.groceriesMonthly;
@@ -108,9 +122,43 @@ export function TicketsBudgetTab({
   };
 
   const allCategories = ['Todas', ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES];
+  const myHolderName = isSharedPartner ? config.holder2Name : config.holder1Name;
 
   return (
     <div className="space-y-6">
+      {/* Atajos rápidos de registro diario */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
+        <span className="text-xs font-semibold text-slate-600">
+          Registro rápido en {formatMonthLabel(selectedMonth)}:
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNewTicket('supermarket')}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-700 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Supermercado</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNewTicket('personal')}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-700 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Personal {myHolderName}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNewTicket('joint')}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-blue-700 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Cuenta conjunta</span>
+          </button>
+        </div>
+      </div>
+
       {/* Progress bars for Super/Ocio & Cuenta Común */}
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -174,6 +222,12 @@ export function TicketsBudgetTab({
             {formatMoney(personalSpent.t2, config.currency)} /{' '}
             {formatMoney(summary.personalT2Remaining, config.currency)}
           </p>
+          {(personalSpent.savingsOut > 0 || personalSpent.investmentOut > 0) && (
+            <p className="mt-1 font-mono text-xs tabular-nums text-slate-500">
+              Retiradas / ventas: Ahorro Común {formatMoney(personalSpent.savingsOut, config.currency)} · Fondo Inversión{' '}
+              {formatMoney(personalSpent.investmentOut, config.currency)}
+            </p>
+          )}
         </div>
       </div>
 
@@ -214,6 +268,8 @@ export function TicketsBudgetTab({
             >
               <option value="Todos">Todas las cuentas</option>
               <option value="Cuenta Común">Cuenta Conjunta</option>
+              <option value="Ahorro Común">Cuenta Ahorro Común</option>
+              <option value="Fondo Inversión">Fondo de Inversión</option>
               <option value="Titular 1">Personal {config.holder1Name}</option>
               <option value="Titular 2">Personal {config.holder2Name}</option>
             </select>
@@ -231,7 +287,7 @@ export function TicketsBudgetTab({
             </button>
             <button
               type="button"
-              onClick={onNewTicket}
+              onClick={() => onNewTicket()}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 text-xs font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -265,8 +321,12 @@ export function TicketsBudgetTab({
                     tx.paidBy === 'Titular 1'
                       ? `Personal ${config.holder1Name}`
                       : tx.paidBy === 'Titular 2'
-                      ? `Personal ${config.holder2Name}`
-                      : 'Cuenta Conjunta';
+                        ? `Personal ${config.holder2Name}`
+                        : tx.paidBy === 'Ahorro Común'
+                          ? 'Cuenta Ahorro Común'
+                          : tx.paidBy === 'Fondo Inversión'
+                            ? 'Fondo de Inversión'
+                            : 'Cuenta Conjunta';
 
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50">

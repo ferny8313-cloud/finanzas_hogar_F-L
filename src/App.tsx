@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { ChevronLeft, ChevronRight, LogOut, Plus } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, LogOut, Plus } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import {
   createAnnualBill,
@@ -24,14 +24,18 @@ import {
   resolveHouseholdContext,
   saveHouseholdConfig,
   saveMonthlySnapshot,
+  saveOpeningBalances,
+  updateAnnualBill,
   updateSharedPartnerEmail,
   updateTransaction,
   type TicketInput,
 } from './services/financeService';
 import {
+  formatMonthLabel,
   getCurrentMonthKey,
   resolveEffectiveMonthConfig,
   shiftMonthKey,
+  type AccountOpeningBalances,
   type AnnualBill,
   type BillFrequency,
   type CurrencyCode,
@@ -45,9 +49,12 @@ import { TicketsBudgetTab } from './components/TicketsBudgetTab';
 import { ExtraPaysTab } from './components/ExtraPaysTab';
 import { AnnualBillsDiningTab, type SchoolUpdatePayload } from './components/AnnualBillsDiningTab';
 import { BackupConfigTab } from './components/BackupConfigTab';
-import { TransactionModal } from './components/TransactionModal';
+import { ReportsBudgetTab } from './components/ReportsBudgetTab';
+import { TransactionModal, type QuickTicketPreset } from './components/TransactionModal';
 
-type TabId = 'panel' | 'presupuesto' | 'extras' | 'anuales' | 'datos';
+type TabId = 'panel' | 'presupuesto' | 'extras' | 'anuales' | 'datos' | 'informes';
+type PendingDraft = Omit<HouseholdConfig, 'ownerId' | 'seededDemo'>;
+type PendingNavAction = { type: 'tab'; tab: TabId } | { type: 'month'; month: string };
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'panel', label: '1. Cuenta Conjunta y Personales' },
@@ -55,6 +62,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'extras', label: '3. Pagas Extras' },
   { id: 'anuales', label: '4. Recibos, Colegio y Niños' },
   { id: 'datos', label: '5. Copias y Configuración' },
+  { id: 'informes', label: '6. Presupuesto e Informes' },
 ];
 
 export default function App() {
@@ -78,6 +86,10 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthKey());
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TicketTransaction | null>(null);
+  const [quickPreset, setQuickPreset] = useState<QuickTicketPreset | null>(null);
+  const [pendingPanelDraft, setPendingPanelDraft] = useState<PendingDraft | null>(null);
+  const [pendingNavAction, setPendingNavAction] = useState<PendingNavAction | null>(null);
+  const [savingPendingNav, setSavingPendingNav] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
@@ -138,6 +150,8 @@ export default function App() {
       setTransactions([]);
       setAnnualBills([]);
       setExtraPays([]);
+      setPendingPanelDraft(null);
+      setPendingNavAction(null);
       return;
     }
     void loadAll(user);
@@ -186,21 +200,69 @@ export default function App() {
     return baseIsBlank || (isEarliestOrOnly && monthKey <= getCurrentMonthKey());
   };
 
-  const handleSaveConfig = async (next: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'>) => {
+  const handleSaveConfig = async (next: PendingDraft) => {
     if (!user || !householdUid) return;
     const alsoBase = shouldUpdateBaseConfig(selectedMonth);
     const saved = await saveMonthlySnapshot(householdUid, selectedMonth, next, alsoBase);
     upsertSnapshotState(saved);
+    setPendingPanelDraft(null);
     if (alsoBase) {
       setConfig((prev) => (prev ? { ...prev, ...next } : prev));
     }
+  };
+
+  const executePendingNavAction = (action: PendingNavAction) => {
+    if (action.type === 'tab') {
+      setActiveTab(action.tab);
+    } else {
+      setSelectedMonth(action.month);
+    }
+  };
+
+  const requestTabChange = (nextTab: TabId) => {
+    if (nextTab === activeTab) return;
+    if (activeTab === 'panel' && pendingPanelDraft) {
+      setPendingNavAction({ type: 'tab', tab: nextTab });
+      return;
+    }
+    setActiveTab(nextTab);
+  };
+
+  const requestMonthChange = (nextMonth: string) => {
+    if (!nextMonth || nextMonth === selectedMonth) return;
+    if (activeTab === 'panel' && pendingPanelDraft) {
+      setPendingNavAction({ type: 'month', month: nextMonth });
+      return;
+    }
+    setSelectedMonth(nextMonth);
+  };
+
+  const handleConfirmSaveAndNavigate = async () => {
+    if (!pendingNavAction || !pendingPanelDraft) return;
+    setSavingPendingNav(true);
+    try {
+      await handleSaveConfig(pendingPanelDraft);
+      const action = pendingNavAction;
+      setPendingNavAction(null);
+      executePendingNavAction(action);
+    } finally {
+      setSavingPendingNav(false);
+    }
+  };
+
+  const handleConfirmDiscardAndNavigate = () => {
+    if (!pendingNavAction) return;
+    setPendingPanelDraft(null);
+    const action = pendingNavAction;
+    setPendingNavAction(null);
+    executePendingNavAction(action);
   };
 
   const handleResetAmounts = async () => {
     if (!user || !householdUid || !config || !effectiveMonth) return;
     setSeeding(true);
     try {
-      const zeroConfig: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'> = {
+      const zeroConfig: PendingDraft = {
         ...effectiveMonth.config,
         holder1Income: 0,
         holder1ExtraReserve: 0,
@@ -222,12 +284,14 @@ export default function App() {
         extracurricularCount: 0,
         extracurricularPrice: 0,
         otherChildrenMonthly: 0,
+        fixedItems: [],
       };
       const alsoBase = monthlySnapshots.length <= 1 || shouldUpdateBaseConfig(selectedMonth);
       const saved = await saveMonthlySnapshot(householdUid, selectedMonth, zeroConfig, false);
       if (alsoBase) {
         await resetHouseholdAmounts(householdUid, config.sharedWithEmail);
       }
+      setPendingPanelDraft(null);
       upsertSnapshotState(saved);
       await loadAll(user);
     } finally {
@@ -261,6 +325,21 @@ export default function App() {
   }) => {
     if (!user || !householdUid) return;
     await createAnnualBill(householdUid, input);
+    setAnnualBills(await listAnnualBills(householdUid));
+  };
+
+  const handleUpdateBill = async (
+    billId: string,
+    input: {
+      name: string;
+      amount: number;
+      frequency: BillFrequency;
+      dueMonth: string;
+      category: string;
+    }
+  ) => {
+    if (!user || !householdUid) return;
+    await updateAnnualBill(householdUid, billId, input);
     setAnnualBills(await listAnnualBills(householdUid));
   };
 
@@ -302,6 +381,7 @@ export default function App() {
       extracurricularCount: payload.extracurricularCount,
       extracurricularPrice: payload.extracurricularPrice,
       otherChildrenMonthly: payload.otherChildrenMonthly,
+      fixedItems: active.fixedItems,
       sharedWithEmail: active.sharedWithEmail,
     };
     const alsoBase = shouldUpdateBaseConfig(selectedMonth);
@@ -355,6 +435,8 @@ export default function App() {
       extracurricularCount: config.extracurricularCount,
       extracurricularPrice: config.extracurricularPrice,
       otherChildrenMonthly: config.otherChildrenMonthly,
+      fixedItems: config.fixedItems,
+      openingBalances: config.openingBalances,
       sharedWithEmail: config.sharedWithEmail,
     };
     await saveHouseholdConfig(householdUid, next);
@@ -362,6 +444,12 @@ export default function App() {
       await updateSharedPartnerEmail(user.uid, householdName, config.sharedWithEmail, user.email);
     }
     setConfig((prev) => (prev ? { ...prev, ...next } : prev));
+  };
+
+  const handleSaveOpeningBalances = async (balances: AccountOpeningBalances) => {
+    if (!user || !householdUid) return;
+    const saved = await saveOpeningBalances(householdUid, balances);
+    setConfig((prev) => (prev ? { ...prev, openingBalances: saved } : prev));
   };
 
   const handleSaveSharedEmail = async (partnerEmail: string) => {
@@ -466,7 +554,7 @@ export default function App() {
             <div className="flex items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-800">
               <button
                 type="button"
-                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}
+                onClick={() => requestMonthChange(shiftMonthKey(selectedMonth, -1))}
                 aria-label="Mes anterior"
                 title="Mes anterior"
                 className="flex h-9 w-8 items-center justify-center text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
@@ -476,13 +564,13 @@ export default function App() {
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                onChange={(e) => e.target.value && requestMonthChange(e.target.value)}
                 aria-label="Mes activo"
                 className="h-9 bg-transparent px-1.5 font-mono text-xs tabular-nums text-white focus:outline-none"
               />
               <button
                 type="button"
-                onClick={() => setSelectedMonth((m) => shiftMonthKey(m, 1))}
+                onClick={() => requestMonthChange(shiftMonthKey(selectedMonth, 1))}
                 aria-label="Mes siguiente"
                 title="Mes siguiente"
                 className="flex h-9 w-8 items-center justify-center text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
@@ -494,6 +582,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setEditingTx(null);
+                setQuickPreset(null);
                 setModalOpen(true);
               }}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-500 whitespace-nowrap shrink-0"
@@ -523,7 +612,7 @@ export default function App() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => requestTabChange(tab.id)}
                 className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'bg-blue-50 text-blue-700'
@@ -560,7 +649,8 @@ export default function App() {
                 seeding={seeding}
                 onSaveConfig={handleSaveConfig}
                 onResetAmounts={handleResetAmounts}
-                onOpenSchoolTab={() => setActiveTab('anuales')}
+                onOpenSchoolTab={() => requestTabChange('anuales')}
+                onPendingDraftChange={setPendingPanelDraft}
               />
             )}
 
@@ -570,11 +660,14 @@ export default function App() {
                 annualBills={annualBills}
                 transactions={transactions}
                 selectedMonth={selectedMonth}
-                onNewTicket={() => {
+                isSharedPartner={isSharedPartner}
+                onNewTicket={(preset) => {
                   setEditingTx(null);
+                  setQuickPreset(preset ?? null);
                   setModalOpen(true);
                 }}
                 onEditTicket={(tx) => {
+                  setQuickPreset(null);
                   setEditingTx(tx);
                   setModalOpen(true);
                 }}
@@ -596,6 +689,7 @@ export default function App() {
                 config={effectiveMonth.config}
                 annualBills={annualBills}
                 onCreateBill={handleCreateBill}
+                onUpdateBill={handleUpdateBill}
                 onDeleteBill={handleDeleteBill}
                 onUpdateSchool={handleUpdateSchool}
               />
@@ -613,6 +707,19 @@ export default function App() {
                 onImportTickets={handleImportTickets}
               />
             )}
+
+            {activeTab === 'informes' && config && (
+              <ReportsBudgetTab
+                baseConfig={config}
+                monthlySnapshots={monthlySnapshots}
+                annualBills={annualBills}
+                transactions={transactions}
+                selectedMonth={selectedMonth}
+                onSelectMonth={setSelectedMonth}
+                onGoToTickets={() => setActiveTab('presupuesto')}
+                onSaveOpeningBalances={handleSaveOpeningBalances}
+              />
+            )}
           </>
         )}
       </main>
@@ -623,12 +730,68 @@ export default function App() {
           editingTransaction={editingTx}
           holder1Name={effectiveMonth.config.holder1Name}
           holder2Name={effectiveMonth.config.holder2Name}
+          selectedMonth={selectedMonth}
+          defaultHolder={isSharedPartner ? 'Titular 2' : 'Titular 1'}
+          initialPreset={quickPreset}
           onClose={() => {
             setModalOpen(false);
             setEditingTx(null);
+            setQuickPreset(null);
           }}
           onSave={handleSaveTicket}
         />
+      )}
+
+      {pendingNavAction && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 id="unsaved-dialog-title" className="text-base font-semibold text-slate-900">
+                  Cambios sin guardar en {formatMonthLabel(selectedMonth)}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  Has modificado los importes de este mes y todavía no se han guardado en la base de datos. ¿Qué quieres hacer antes de salir?
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingPendingNav}
+                onClick={() => setPendingNavAction(null)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
+              >
+                Seguir editando
+              </button>
+              <button
+                type="button"
+                disabled={savingPendingNav}
+                onClick={handleConfirmDiscardAndNavigate}
+                className="h-9 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:opacity-60"
+              >
+                Descartar cambios
+              </button>
+              <button
+                type="button"
+                disabled={savingPendingNav}
+                onClick={() => void handleConfirmSaveAndNavigate()}
+                className="h-9 rounded-lg bg-blue-700 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-60"
+              >
+                {savingPendingNav ? 'Guardando...' : 'Guardar y continuar'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -34,6 +34,14 @@
         "extracurricularCount": { "type": "number" },
         "extracurricularPrice": { "type": "number" },
         "otherChildrenMonthly": { "type": "number" },
+        "fixedItems": {
+          "type": "array",
+          "description": "Desglose individual de préstamos fijos y suministros del hogar."
+        },
+        "openingBalances": {
+          "type": "object",
+          "description": "Saldos iniciales opcionales de cada cuenta para calcular la evolución acumulada mes a mes."
+        },
         "sharedWithEmail": { "type": "string", "minLength": 0, "maxLength": 120 },
         "seededDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -99,7 +107,7 @@
         "description": { "type": "string", "minLength": 1, "maxLength": 120 },
         "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
-        "paidBy": { "type": "string", "enum": ["Cuenta Común", "Titular 1", "Titular 2"] },
+        "paidBy": { "type": "string", "enum": ["Cuenta Común", "Titular 1", "Titular 2", "Ahorro Común", "Fondo Inversión"] },
         "paymentMethod": { "type": "string", "enum": ["Tarjeta", "Transferencia", "Efectivo", "Domiciliación"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -198,6 +206,10 @@
         "extracurricularCount": { "type": "number" },
         "extracurricularPrice": { "type": "number" },
         "otherChildrenMonthly": { "type": "number" },
+        "fixedItems": {
+          "type": "array",
+          "description": "Desglose individual de préstamos fijos y suministros heredado por mes."
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

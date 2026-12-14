@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import {
   EXPENSE_CATEGORIES,
   FIELD_LIMITS,
+  getCurrentMonthKey,
   getTodayIsoDate,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
@@ -13,13 +14,87 @@ import {
 } from '../types/finance';
 import type { TicketInput } from '../services/financeService';
 
+export type QuickTicketPreset = 'supermarket' | 'personal' | 'joint';
+
 interface TransactionModalProps {
   isOpen: boolean;
   editingTransaction: TicketTransaction | null;
   holder1Name: string;
   holder2Name: string;
+  selectedMonth: string;
+  defaultHolder: 'Titular 1' | 'Titular 2';
+  initialPreset?: QuickTicketPreset | null;
   onClose: () => void;
   onSave: (input: TicketInput, editingId?: string) => Promise<void>;
+}
+
+const LAST_PREFS_KEY = 'fh_last_ticket_prefs_v1';
+const VALID_PAID_BY: PaidByOption[] = [
+  'Cuenta Común',
+  'Titular 1',
+  'Titular 2',
+  'Ahorro Común',
+  'Fondo Inversión',
+];
+
+interface TicketPrefs {
+  type: TransactionType;
+  category: string;
+  paidBy: PaidByOption;
+  paymentMethod: PaymentMethod;
+}
+
+const DEFAULT_PREFS: TicketPrefs = {
+  type: 'expense',
+  category: 'Super / Ocio familiar',
+  paidBy: 'Cuenta Común',
+  paymentMethod: 'Tarjeta',
+};
+
+function loadLastTicketPrefs(): TicketPrefs {
+  try {
+    const raw = window.localStorage.getItem(LAST_PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<TicketPrefs>;
+    const type: TransactionType = parsed.type === 'income' ? 'income' : 'expense';
+    const validCats: readonly string[] =
+      type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    const category =
+      typeof parsed.category === 'string' && validCats.includes(parsed.category)
+        ? parsed.category
+        : validCats[0];
+    const paidBy =
+      typeof parsed.paidBy === 'string' && VALID_PAID_BY.includes(parsed.paidBy as PaidByOption)
+        ? (parsed.paidBy as PaidByOption)
+        : DEFAULT_PREFS.paidBy;
+    const paymentMethod =
+      typeof parsed.paymentMethod === 'string' &&
+      PAYMENT_METHODS.includes(parsed.paymentMethod as PaymentMethod)
+        ? (parsed.paymentMethod as PaymentMethod)
+        : DEFAULT_PREFS.paymentMethod;
+    return { type, category, paidBy, paymentMethod };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function saveLastTicketPrefs(prefs: TicketPrefs) {
+  try {
+    window.localStorage.setItem(LAST_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
+
+function resolveDefaultDateForMonth(monthKey: string): string {
+  if (!FIELD_LIMITS.monthKeyPattern.test(monthKey) || monthKey === getCurrentMonthKey()) {
+    return getTodayIsoDate();
+  }
+  const [year, month] = monthKey.split('-').map(Number);
+  const todayDay = new Date().getDate();
+  const maxDayInMonth = new Date(year, month, 0).getDate();
+  const clampedDay = String(Math.min(todayDay, maxDayInMonth)).padStart(2, '0');
+  return `${monthKey}-${clampedDay}`;
 }
 
 export function TransactionModal({
@@ -27,18 +102,52 @@ export function TransactionModal({
   editingTransaction,
   holder1Name,
   holder2Name,
+  selectedMonth,
+  defaultHolder,
+  initialPreset = null,
   onClose,
   onSave,
 }: TransactionModalProps) {
   const [type, setType] = useState<TransactionType>('expense');
   const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
+  const [category, setCategory] = useState<string>('Super / Ocio familiar');
   const [description, setDescription] = useState('');
   const [date, setDate] = useState(getTodayIsoDate());
   const [paidBy, setPaidBy] = useState<PaidByOption>('Cuenta Común');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Tarjeta');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+
+  const myHolderName = defaultHolder === 'Titular 2' ? holder2Name : holder1Name;
+  const myPersonalCategory =
+    defaultHolder === 'Titular 2' ? 'Personal Titular 2' : 'Personal Titular 1';
+
+  const getPresetValues = (preset: QuickTicketPreset): TicketPrefs => {
+    switch (preset) {
+      case 'supermarket':
+        return {
+          type: 'expense',
+          category: 'Super / Ocio familiar',
+          paidBy: 'Cuenta Común',
+          paymentMethod: 'Tarjeta',
+        };
+      case 'personal':
+        return {
+          type: 'expense',
+          category: myPersonalCategory,
+          paidBy: defaultHolder,
+          paymentMethod: 'Tarjeta',
+        };
+      case 'joint':
+        return {
+          type: 'expense',
+          category: 'Otros',
+          paidBy: 'Cuenta Común',
+          paymentMethod: 'Tarjeta',
+        };
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,16 +161,24 @@ export function TransactionModal({
       setPaidBy(editingTransaction.paidBy);
       setPaymentMethod(editingTransaction.paymentMethod);
     } else {
-      setType('expense');
+      const prefs = initialPreset ? getPresetValues(initialPreset) : loadLastTicketPrefs();
+      setType(prefs.type);
       setAmount('');
-      setCategory(EXPENSE_CATEGORIES[0]);
+      setCategory(prefs.category);
       setDescription('');
-      setDate(getTodayIsoDate());
-      setPaidBy('Cuenta Común');
-      setPaymentMethod('Tarjeta');
+      setDate(resolveDefaultDateForMonth(selectedMonth));
+      setPaidBy(prefs.paidBy);
+      setPaymentMethod(prefs.paymentMethod);
+      const timer = window.setTimeout(() => {
+        amountInputRef.current?.focus();
+      }, 30);
+      setError(null);
+      return () => window.clearTimeout(timer);
     }
     setError(null);
-  }, [isOpen, editingTransaction]);
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, editingTransaction, selectedMonth, initialPreset, defaultHolder]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -82,6 +199,15 @@ export function TransactionModal({
     if (!nextList.includes(category)) {
       setCategory(nextList[0]);
     }
+  };
+
+  const handleApplyPreset = (preset: QuickTicketPreset) => {
+    const prefs = getPresetValues(preset);
+    setType(prefs.type);
+    setCategory(prefs.category);
+    setPaidBy(prefs.paidBy);
+    setPaymentMethod(prefs.paymentMethod);
+    amountInputRef.current?.focus();
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -118,6 +244,9 @@ export function TransactionModal({
         },
         editingTransaction?.id
       );
+      if (!editingTransaction) {
+        saveLastTicketPrefs({ type, category, paidBy, paymentMethod });
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el ticket.');
@@ -125,6 +254,13 @@ export function TransactionModal({
       setSubmitting(false);
     }
   };
+
+  const isSupermarketActive =
+    type === 'expense' && paidBy === 'Cuenta Común' && category === 'Super / Ocio familiar';
+  const isPersonalActive =
+    type === 'expense' && paidBy === defaultHolder && category === myPersonalCategory;
+  const isJointActive =
+    type === 'expense' && paidBy === 'Cuenta Común' && category === 'Otros';
 
   return (
     <div
@@ -153,6 +289,49 @@ export function TransactionModal({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {!editingTransaction && (
+            <div>
+              <span className="block text-xs font-medium text-slate-600">
+                Atajos rápidos (recuerda tu último ajuste si no eliges uno)
+              </span>
+              <div className="mt-1.5 grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleApplyPreset('supermarket')}
+                  className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isSupermarketActive
+                      ? 'border-blue-700 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Supermercado
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApplyPreset('personal')}
+                  className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isPersonalActive
+                      ? 'border-blue-700 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Personal {myHolderName}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApplyPreset('joint')}
+                  className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isJointActive
+                      ? 'border-blue-700 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Cuenta conjunta
+                </button>
+              </div>
+            </div>
+          )}
+
           <div>
             <span className="block text-xs font-medium text-slate-600">Tipo</span>
             <div className="mt-1.5 grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1">
@@ -187,8 +366,10 @@ export function TransactionModal({
                 Importe
               </label>
               <input
+                ref={amountInputRef}
                 id="tx-amount"
                 type="number"
+                inputMode="decimal"
                 step="0.01"
                 min="0.01"
                 required
@@ -244,6 +425,8 @@ export function TransactionModal({
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
               >
                 <option value="Cuenta Común">Cuenta Conjunta</option>
+                <option value="Ahorro Común">Cuenta Ahorro Común</option>
+                <option value="Fondo Inversión">Fondo de Inversión</option>
                 <option value="Titular 1">Personal {holder1Name}</option>
                 <option value="Titular 2">Personal {holder2Name}</option>
               </select>
