@@ -34,6 +34,7 @@
         "extracurricularCount": { "type": "number" },
         "extracurricularPrice": { "type": "number" },
         "otherChildrenMonthly": { "type": "number" },
+        "sharedWithEmail": { "type": "string", "minLength": 0, "maxLength": 120 },
         "seededDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -72,6 +73,19 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HouseholdInvite": {
+      "title": "HouseholdInvite",
+      "description": "Invitación activa para que una pareja acceda al hogar compartido con su cuenta de Google.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "householdName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "partnerEmail", "householdName", "createdAt", "updatedAt"]
     },
     "TicketTransaction": {
       "title": "TicketTransaction",
@@ -156,6 +170,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/HouseholdConfig" },
       "description": "Configuración de titulares, ingresos y distribución de 7 cuentas."
+    },
+    "/householdInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/HouseholdInvite" },
+      "description": "Vínculo privado por correo verificado para acceder a un hogar compartido."
     },
     "/users/{userId}/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/TicketTransaction" },

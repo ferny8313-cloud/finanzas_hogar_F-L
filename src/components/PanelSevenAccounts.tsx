@@ -61,6 +61,7 @@ export function PanelSevenAccounts({
     extracurricularCount: config.extracurricularCount,
     extracurricularPrice: config.extracurricularPrice,
     otherChildrenMonthly: config.otherChildrenMonthly,
+    sharedWithEmail: config.sharedWithEmail,
   });
 
   const [saving, setSaving] = useState(false);
@@ -96,6 +97,7 @@ export function PanelSevenAccounts({
       extracurricularCount: config.extracurricularCount,
       extracurricularPrice: config.extracurricularPrice,
       otherChildrenMonthly: config.otherChildrenMonthly,
+      sharedWithEmail: config.sharedWithEmail,
     });
   }, [config]);
 

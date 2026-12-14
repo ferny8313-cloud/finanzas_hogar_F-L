@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { Download, Upload, Users } from 'lucide-react';
 import {
   CURRENCIES,
   FIELD_LIMITS,
@@ -17,7 +17,9 @@ interface BackupConfigTabProps {
   transactions: TicketTransaction[];
   annualBills: AnnualBill[];
   extraPays: ExtraPaycheck[];
+  isSharedPartner: boolean;
   onSaveSettings: (householdName: string, currency: CurrencyCode) => Promise<void>;
+  onSaveSharedEmail: (partnerEmail: string) => Promise<void>;
   onImportTickets: (items: TicketInput[]) => Promise<number>;
 }
 
@@ -99,13 +101,20 @@ export function BackupConfigTab({
   transactions,
   annualBills,
   extraPays,
+  isSharedPartner,
   onSaveSettings,
+  onSaveSharedEmail,
   onImportTickets,
 }: BackupConfigTabProps) {
   const [householdName, setHouseholdName] = useState(config.householdName);
   const [currency, setCurrency] = useState<CurrencyCode>(config.currency);
   const [savingCfg, setSavingCfg] = useState(false);
   const [savedCfg, setSavedCfg] = useState(false);
+
+  const [partnerEmail, setPartnerEmail] = useState(config.sharedWithEmail);
+  const [savingPartner, setSavingPartner] = useState(false);
+  const [partnerStatus, setPartnerStatus] = useState<string | null>(null);
+  const [partnerError, setPartnerError] = useState<string | null>(null);
 
   const [pasteText, setPasteText] = useState('');
   const [importing, setImporting] = useState(false);
@@ -121,6 +130,40 @@ export function BackupConfigTab({
       setSavedCfg(true);
     } finally {
       setSavingCfg(false);
+    }
+  };
+
+  const handleSavePartner = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSavingPartner(true);
+    setPartnerStatus(null);
+    setPartnerError(null);
+    try {
+      await onSaveSharedEmail(partnerEmail);
+      setPartnerStatus(
+        partnerEmail.trim()
+          ? `Acceso activado para ${partnerEmail.trim().toLowerCase()}. Ya puede entrar con su cuenta de Google.`
+          : 'Acceso compartido desactivado.'
+      );
+    } catch (err) {
+      setPartnerError(err instanceof Error ? err.message : 'No se pudo actualizar el acceso compartido.');
+    } finally {
+      setSavingPartner(false);
+    }
+  };
+
+  const handleRevokePartner = async () => {
+    setSavingPartner(true);
+    setPartnerStatus(null);
+    setPartnerError(null);
+    try {
+      await onSaveSharedEmail('');
+      setPartnerEmail('');
+      setPartnerStatus('Acceso compartido revocado.');
+    } catch (err) {
+      setPartnerError(err instanceof Error ? err.message : 'No se pudo revocar el acceso.');
+    } finally {
+      setSavingPartner(false);
     }
   };
 
@@ -224,6 +267,70 @@ export function BackupConfigTab({
               {savedCfg && <span className="text-xs font-medium text-emerald-700">Guardado</span>}
             </div>
           </form>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-blue-700" />
+            <h2 className="text-base font-semibold text-slate-900">Hogar compartido en pareja</h2>
+          </div>
+
+          {isSharedPartner ? (
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              Estás accediendo con tu cuenta de Google al hogar compartido{' '}
+              <span className="font-semibold text-slate-900">{config.householdName}</span>. Todos los cambios se sincronizan en tiempo real con el titular principal.
+            </p>
+          ) : (
+            <form onSubmit={handleSavePartner} className="mt-3 space-y-3">
+              <p className="text-xs leading-relaxed text-slate-600">
+                Autoriza el correo de Google (Gmail) de tu pareja para que ambos podáis entrar con vuestra propia cuenta y ver o editar los mismos datos del hogar.
+              </p>
+
+              <div>
+                <label htmlFor="cfg-partner-email" className="block text-xs font-medium text-slate-600">
+                  Correo de Google autorizado
+                </label>
+                <input
+                  id="cfg-partner-email"
+                  type="email"
+                  maxLength={120}
+                  value={partnerEmail}
+                  onChange={(e) => setPartnerEmail(e.target.value)}
+                  placeholder="ejemplo@gmail.com"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+
+              {partnerError && (
+                <p role="alert" className="text-xs font-medium text-red-700">
+                  {partnerError}
+                </p>
+              )}
+              {partnerStatus && (
+                <p className="text-xs font-medium text-emerald-700">{partnerStatus}</p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={savingPartner}
+                  className="h-10 rounded-lg bg-blue-700 px-4 text-xs font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {savingPartner ? 'Guardando...' : 'Autorizar acceso'}
+                </button>
+                {config.sharedWithEmail && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokePartner()}
+                    disabled={savingPartner}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    Revocar
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-6">

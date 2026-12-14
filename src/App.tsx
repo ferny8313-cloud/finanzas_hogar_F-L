@@ -20,7 +20,9 @@ import {
   listExtraPays,
   listTransactions,
   resetHouseholdAmounts,
+  resolveHouseholdContext,
   saveHouseholdConfig,
+  updateSharedPartnerEmail,
   updateTransaction,
   type TicketInput,
 } from './services/financeService';
@@ -56,6 +58,8 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const [householdUid, setHouseholdUid] = useState<string | null>(null);
+  const [isSharedPartner, setIsSharedPartner] = useState(false);
   const [config, setConfig] = useState<HouseholdConfig | null>(null);
   const [transactions, setTransactions] = useState<TicketTransaction[]>([]);
   const [annualBills, setAnnualBills] = useState<AnnualBill[]>([]);
@@ -77,16 +81,34 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  const loadAll = useCallback(async (uid: string) => {
+  const loadAll = useCallback(async (authUser: User) => {
     setLoading(true);
     setAsyncError(null);
     try {
-      const cfg = await ensureHouseholdConfig(uid);
+      const ctx = await resolveHouseholdContext(authUser.uid, authUser.email);
+      let targetUid = ctx.householdUid;
+      let shared = ctx.isSharedPartner;
+      let cfg: HouseholdConfig;
+
+      try {
+        cfg = await ensureHouseholdConfig(targetUid);
+      } catch {
+        if (shared && targetUid !== authUser.uid) {
+          targetUid = authUser.uid;
+          shared = false;
+          cfg = await ensureHouseholdConfig(targetUid);
+        } else {
+          throw new Error('Error cargando la configuración del hogar.');
+        }
+      }
+
       const [txList, billList, extraList] = await Promise.all([
-        listTransactions(uid),
-        listAnnualBills(uid),
-        listExtraPays(uid),
+        listTransactions(targetUid),
+        listAnnualBills(targetUid),
+        listExtraPays(targetUid),
       ]);
+      setHouseholdUid(targetUid);
+      setIsSharedPartner(shared);
       setConfig(cfg);
       setTransactions(txList);
       setAnnualBills(billList);
@@ -101,13 +123,15 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
+      setHouseholdUid(null);
+      setIsSharedPartner(false);
       setConfig(null);
       setTransactions([]);
       setAnnualBills([]);
       setExtraPays([]);
       return;
     }
-    void loadAll(user.uid);
+    void loadAll(user);
   }, [authReady, user, loadAll]);
 
   const handleSignIn = async () => {
@@ -130,36 +154,36 @@ export default function App() {
   };
 
   const handleSaveConfig = async (next: Omit<HouseholdConfig, 'ownerId' | 'seededDemo'>) => {
-    if (!user) return;
-    await saveHouseholdConfig(user.uid, next);
+    if (!user || !householdUid) return;
+    await saveHouseholdConfig(householdUid, next);
     setConfig((prev) => (prev ? { ...prev, ...next } : prev));
   };
 
   const handleResetAmounts = async () => {
-    if (!user) return;
+    if (!user || !householdUid || !config) return;
     setSeeding(true);
     try {
-      await resetHouseholdAmounts(user.uid);
-      await loadAll(user.uid);
+      await resetHouseholdAmounts(householdUid, config.sharedWithEmail);
+      await loadAll(user);
     } finally {
       setSeeding(false);
     }
   };
 
   const handleSaveTicket = async (input: TicketInput, editingId?: string) => {
-    if (!user) return;
+    if (!user || !householdUid) return;
     if (editingId) {
-      await updateTransaction(user.uid, editingId, input);
+      await updateTransaction(householdUid, editingId, input);
     } else {
-      await createTransaction(user.uid, input);
+      await createTransaction(householdUid, input);
     }
-    setTransactions(await listTransactions(user.uid));
+    setTransactions(await listTransactions(householdUid));
     setSelectedMonth(input.date.slice(0, 7));
   };
 
   const handleDeleteTicket = async (txId: string) => {
-    if (!user) return;
-    await deleteTransaction(user.uid, txId);
+    if (!user || !householdUid) return;
+    await deleteTransaction(householdUid, txId);
     setTransactions((prev) => prev.filter((t) => t.id !== txId));
   };
 
@@ -170,19 +194,19 @@ export default function App() {
     dueMonth: string;
     category: string;
   }) => {
-    if (!user) return;
-    await createAnnualBill(user.uid, input);
-    setAnnualBills(await listAnnualBills(user.uid));
+    if (!user || !householdUid) return;
+    await createAnnualBill(householdUid, input);
+    setAnnualBills(await listAnnualBills(householdUid));
   };
 
   const handleDeleteBill = async (billId: string) => {
-    if (!user) return;
-    await deleteAnnualBill(user.uid, billId);
+    if (!user || !householdUid) return;
+    await deleteAnnualBill(householdUid, billId);
     setAnnualBills((prev) => prev.filter((b) => b.id !== billId));
   };
 
   const handleUpdateSchool = async (payload: SchoolUpdatePayload) => {
-    if (!user || !config) return;
+    if (!user || !householdUid || !config) return;
     const next = {
       householdName: config.householdName,
       currency: config.currency,
@@ -212,25 +236,26 @@ export default function App() {
       extracurricularCount: payload.extracurricularCount,
       extracurricularPrice: payload.extracurricularPrice,
       otherChildrenMonthly: payload.otherChildrenMonthly,
+      sharedWithEmail: config.sharedWithEmail,
     };
-    await saveHouseholdConfig(user.uid, next);
+    await saveHouseholdConfig(householdUid, next);
     setConfig((prev) => (prev ? { ...prev, ...next } : prev));
   };
 
   const handleCreateExtraPay = async (input: Omit<ExtraPaycheck, 'id' | 'ownerId'>) => {
-    if (!user) return;
-    await createExtraPay(user.uid, input);
-    setExtraPays(await listExtraPays(user.uid));
+    if (!user || !householdUid) return;
+    await createExtraPay(householdUid, input);
+    setExtraPays(await listExtraPays(householdUid));
   };
 
   const handleDeleteExtraPay = async (extraId: string) => {
-    if (!user) return;
-    await deleteExtraPay(user.uid, extraId);
+    if (!user || !householdUid) return;
+    await deleteExtraPay(householdUid, extraId);
     setExtraPays((prev) => prev.filter((e) => e.id !== extraId));
   };
 
   const handleSaveGeneralSettings = async (householdName: string, currency: CurrencyCode) => {
-    if (!user || !config) return;
+    if (!user || !householdUid || !config) return;
     const next = {
       householdName,
       currency,
@@ -260,15 +285,30 @@ export default function App() {
       extracurricularCount: config.extracurricularCount,
       extracurricularPrice: config.extracurricularPrice,
       otherChildrenMonthly: config.otherChildrenMonthly,
+      sharedWithEmail: config.sharedWithEmail,
     };
-    await saveHouseholdConfig(user.uid, next);
+    await saveHouseholdConfig(householdUid, next);
+    if (!isSharedPartner && config.sharedWithEmail) {
+      await updateSharedPartnerEmail(user.uid, householdName, config.sharedWithEmail, user.email);
+    }
     setConfig((prev) => (prev ? { ...prev, ...next } : prev));
   };
 
+  const handleSaveSharedEmail = async (partnerEmail: string) => {
+    if (!user || !config || isSharedPartner) return;
+    const cleanEmail = await updateSharedPartnerEmail(
+      user.uid,
+      config.householdName,
+      partnerEmail,
+      user.email
+    );
+    setConfig((prev) => (prev ? { ...prev, sharedWithEmail: cleanEmail } : prev));
+  };
+
   const handleImportTickets = async (items: TicketInput[]) => {
-    if (!user) return 0;
-    const count = await importTransactionsBatch(user.uid, items);
-    setTransactions(await listTransactions(user.uid));
+    if (!user || !householdUid) return 0;
+    const count = await importTransactionsBatch(householdUid, items);
+    setTransactions(await listTransactions(householdUid));
     return count;
   };
 
@@ -346,7 +386,9 @@ export default function App() {
               Finanzas Hogar — Cuenta Conjunta y Personales
             </h1>
             <p className="text-xs text-slate-300">
-              Gastos conjuntos · Recibos anuales · Ahorro e inversión · Paga extra · Cuentas personales
+              {isSharedPartner
+                ? 'Hogar compartido en tiempo real · Gastos conjuntos · Recibos anuales · Cuentas personales'
+                : 'Gastos conjuntos · Recibos anuales · Ahorro e inversión · Paga extra · Cuentas personales'}
             </p>
           </div>
 
@@ -473,7 +515,9 @@ export default function App() {
                 transactions={transactions}
                 annualBills={annualBills}
                 extraPays={extraPays}
+                isSharedPartner={isSharedPartner}
                 onSaveSettings={handleSaveGeneralSettings}
+                onSaveSharedEmail={handleSaveSharedEmail}
                 onImportTickets={handleImportTickets}
               />
             )}

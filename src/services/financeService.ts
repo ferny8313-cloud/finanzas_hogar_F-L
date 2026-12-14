@@ -59,7 +59,48 @@ export const BLANK_DEFAULT_CONFIG: Omit<HouseholdConfig, 'ownerId' | 'seededDemo
   extracurricularCount: 0,
   extracurricularPrice: 0,
   otherChildrenMonthly: 0,
+  sharedWithEmail: '',
 };
+
+export interface HouseholdAccessContext {
+  householdUid: string;
+  isSharedPartner: boolean;
+  sharedHouseholdName?: string;
+}
+
+export async function resolveHouseholdContext(
+  uid: string,
+  userEmail: string | null | undefined
+): Promise<HouseholdAccessContext> {
+  const cleanEmail = (userEmail ?? '').trim().toLowerCase();
+  if (!cleanEmail) {
+    return { householdUid: uid, isSharedPartner: false };
+  }
+
+  try {
+    const q = query(
+      collection(db, 'householdInvites'),
+      where('partnerEmail', '==', cleanEmail),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      const data = snap.docs[0].data();
+      const ownerId = String(data.ownerId ?? '').trim();
+      if (ownerId && ownerId !== uid) {
+        return {
+          householdUid: ownerId,
+          isSharedPartner: true,
+          sharedHouseholdName: String(data.householdName ?? 'Hogar compartido'),
+        };
+      }
+    }
+  } catch {
+    // If invite lookup fails or does not exist, fall back cleanly to own household
+  }
+
+  return { householdUid: uid, isSharedPartner: false };
+}
 
 export async function ensureHouseholdConfig(uid: string): Promise<HouseholdConfig> {
   const path = `users/${uid}`;
@@ -107,6 +148,7 @@ export async function ensureHouseholdConfig(uid: string): Promise<HouseholdConfi
         extracurricularCount: Number(d.extracurricularCount ?? 0),
         extracurricularPrice: Number(d.extracurricularPrice ?? 0),
         otherChildrenMonthly: Number(d.otherChildrenMonthly ?? 0),
+        sharedWithEmail: String(d.sharedWithEmail ?? '').trim().toLowerCase(),
         seededDemo: Boolean(d.seededDemo),
       };
     }
@@ -169,10 +211,70 @@ export async function saveHouseholdConfig(
       extracurricularCount: Math.round(clamp(config.extracurricularCount, 30)),
       extracurricularPrice: clamp(config.extracurricularPrice, 10000),
       otherChildrenMonthly: clamp(config.otherChildrenMonthly, 1000000),
+      sharedWithEmail: (config.sharedWithEmail ?? '').trim().toLowerCase().slice(0, 120),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSharedPartnerEmail(
+  ownerUid: string,
+  householdName: string,
+  partnerEmail: string,
+  ownerEmail?: string | null
+): Promise<string> {
+  const cleanEmail = partnerEmail.trim().toLowerCase().slice(0, 120);
+  const cleanOwner = (ownerEmail ?? '').trim().toLowerCase();
+
+  if (cleanEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Introduce un correo electrónico válido (por ejemplo, pareja@gmail.com).');
+    }
+    if (cleanOwner && cleanEmail === cleanOwner) {
+      throw new Error('Debes introducir el correo de tu pareja, distinto al tuyo.');
+    }
+  }
+
+  const userRef = doc(db, 'users', ownerUid);
+  const inviteRef = doc(db, 'householdInvites', ownerUid);
+  const cleanHouseholdName =
+    householdName.trim().slice(0, FIELD_LIMITS.householdNameMax) || 'Mi Hogar';
+
+  try {
+    const inviteSnap = await getDoc(inviteRef);
+    const batch = writeBatch(db);
+
+    batch.update(userRef, {
+      sharedWithEmail: cleanEmail,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (cleanEmail) {
+      if (inviteSnap.exists()) {
+        batch.update(inviteRef, {
+          partnerEmail: cleanEmail,
+          householdName: cleanHouseholdName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(inviteRef, {
+          ownerId: ownerUid,
+          partnerEmail: cleanEmail,
+          householdName: cleanHouseholdName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else if (inviteSnap.exists()) {
+      batch.delete(inviteRef);
+    }
+
+    await batch.commit();
+    return cleanEmail;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${ownerUid}`);
   }
 }
 
@@ -443,7 +545,10 @@ export async function deleteExtraPay(uid: string, extraId: string): Promise<void
 
 // --- Reset all numeric amounts to 0 ---
 
-export async function resetHouseholdAmounts(uid: string): Promise<void> {
+export async function resetHouseholdAmounts(
+  uid: string,
+  sharedWithEmail = ''
+): Promise<void> {
   const userRef = doc(db, 'users', uid);
   try {
     await updateDoc(userRef, {
@@ -467,6 +572,7 @@ export async function resetHouseholdAmounts(uid: string): Promise<void> {
       extracurricularCount: 0,
       extracurricularPrice: 0,
       otherChildrenMonthly: 0,
+      sharedWithEmail: sharedWithEmail.trim().toLowerCase().slice(0, 120),
       seededDemo: false,
       updatedAt: serverTimestamp(),
     });

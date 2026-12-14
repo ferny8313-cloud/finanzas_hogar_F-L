@@ -77,6 +77,7 @@ export interface HouseholdConfig {
   extracurricularCount: number;
   extracurricularPrice: number;
   otherChildrenMonthly: number;
+  sharedWithEmail: string;
   seededDemo: boolean;
 }
 

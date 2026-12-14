@@ -23,18 +23,36 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedOwner(userId) {
-      return isSignedIn()
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true;
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isOwnerRead(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasEmailMatch(email) {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && email is string
+        && email != ''
+        && request.auth.token.email.lower() == email;
     }
 
     function parentUserExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isHouseholdMember(userId) {
+      return isVerifiedUser()
+        && (
+          request.auth.uid == userId
+          || (
+            parentUserExists(userId)
+            && ('sharedWithEmail' in get(/databases/$(database)/documents/users/$(userId)).data)
+            && hasEmailMatch(get(/databases/$(database)/documents/users/$(userId)).data.sharedWithEmail)
+          )
+        );
     }
 
     function isNonNegNumber(val, maxVal) {
@@ -77,7 +95,26 @@ service cloud.firestore {
         && isNonNegNumber(data.extracurricularCount, 30)
         && isNonNegNumber(data.extracurricularPrice, 10000)
         && isNonNegNumber(data.otherChildrenMonthly, 1000000)
+        && data.sharedWithEmail is string
+        && data.sharedWithEmail.size() <= 120
+        && data.sharedWithEmail == data.sharedWithEmail.lower()
         && data.seededDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHouseholdInvite(data, inviteId) {
+      return data.ownerId is string
+        && data.ownerId == inviteId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.partnerEmail is string
+        && data.partnerEmail.size() >= 3
+        && data.partnerEmail.size() <= 120
+        && data.partnerEmail == data.partnerEmail.lower()
+        && data.householdName is string
+        && data.householdName.size() >= 1
+        && data.householdName.size() <= 80
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -128,8 +165,49 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    match /householdInvites/{inviteId} {
+      allow get: if isVerifiedUser()
+        && isValidId(inviteId)
+        && (
+          request.auth.uid == inviteId
+          || (resource != null && hasEmailMatch(existing().partnerEmail))
+        );
+      allow list: if isVerifiedUser() && hasEmailMatch(existing().partnerEmail);
+
+      allow create: if isVerifiedOwner(inviteId)
+        && isValidId(inviteId)
+        && incoming().keys().hasAll(['ownerId', 'partnerEmail', 'householdName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'partnerEmail', 'householdName', 'createdAt', 'updatedAt'])
+        && isValidHouseholdInvite(incoming(), inviteId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && parentUserExists(inviteId);
+
+      allow update: if isVerifiedOwner(inviteId)
+        && isValidId(inviteId)
+        && isValidHouseholdInvite(incoming(), inviteId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && parentUserExists(inviteId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['partnerEmail', 'householdName', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(inviteId)
+        && isValidId(inviteId)
+        && existing().ownerId == request.auth.uid;
+    }
+
     match /users/{userId} {
-      allow get: if isOwnerRead(userId) && isValidId(userId);
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (
+          request.auth.uid == userId
+          || (
+            resource != null
+            && ('sharedWithEmail' in existing())
+            && hasEmailMatch(existing().sharedWithEmail)
+          )
+        );
       allow list: if false;
 
       allow create: if isVerifiedOwner(userId)
@@ -144,7 +222,7 @@ service cloud.firestore {
           'diningDaysPerMonth', 'diningPricePerDay',
           'morningClubDays', 'morningClubPricePerDay',
           'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
-          'seededDemo', 'createdAt', 'updatedAt'
+          'sharedWithEmail', 'seededDemo', 'createdAt', 'updatedAt'
         ])
         && incoming().keys().hasOnly([
           'ownerId', 'householdName', 'currency',
@@ -156,52 +234,75 @@ service cloud.firestore {
           'diningDaysPerMonth', 'diningPricePerDay',
           'morningClubDays', 'morningClubPricePerDay',
           'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
-          'seededDemo', 'createdAt', 'updatedAt'
+          'sharedWithEmail', 'seededDemo', 'createdAt', 'updatedAt'
         ])
         && isValidHouseholdConfig(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedOwner(userId)
+      allow update: if isHouseholdMember(userId)
         && isValidId(userId)
         && isValidHouseholdConfig(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'householdName', 'currency',
-            'holder1Name', 'holder1Income', 'holder1PayPeriods', 'holder1ExtraReserve', 'holder1PersonalBudget',
-            'holder2Name', 'holder2Income', 'holder2PayPeriods', 'holder2ExtraReserve', 'holder2PersonalBudget',
-            'commonPctTarget', 'splitMode', 'mortgageMonthly', 'loansMonthly', 'utilitiesMonthly',
-            'fixedBillsMonthly', 'weeklyGroceriesBudget',
-            'investmentMonthly', 'commonSavingsMonthly',
-            'diningDaysPerMonth', 'diningPricePerDay',
-            'morningClubDays', 'morningClubPricePerDay',
-            'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
-            'updatedAt'
-          ])
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'householdName', 'currency',
-            'holder1Name', 'holder1Income', 'holder1PayPeriods', 'holder1ExtraReserve', 'holder1PersonalBudget',
-            'holder2Name', 'holder2Income', 'holder2PayPeriods', 'holder2ExtraReserve', 'holder2PersonalBudget',
-            'commonPctTarget', 'splitMode', 'mortgageMonthly', 'loansMonthly', 'utilitiesMonthly',
-            'fixedBillsMonthly', 'weeklyGroceriesBudget',
-            'investmentMonthly', 'commonSavingsMonthly',
-            'diningDaysPerMonth', 'diningPricePerDay',
-            'morningClubDays', 'morningClubPricePerDay',
-            'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
-            'seededDemo', 'updatedAt'
-          ])
+          (
+            isVerifiedOwner(userId)
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['sharedWithEmail', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'householdName', 'currency',
+                'holder1Name', 'holder1Income', 'holder1PayPeriods', 'holder1ExtraReserve', 'holder1PersonalBudget',
+                'holder2Name', 'holder2Income', 'holder2PayPeriods', 'holder2ExtraReserve', 'holder2PersonalBudget',
+                'commonPctTarget', 'splitMode', 'mortgageMonthly', 'loansMonthly', 'utilitiesMonthly',
+                'fixedBillsMonthly', 'weeklyGroceriesBudget',
+                'investmentMonthly', 'commonSavingsMonthly',
+                'diningDaysPerMonth', 'diningPricePerDay',
+                'morningClubDays', 'morningClubPricePerDay',
+                'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
+                'sharedWithEmail', 'updatedAt'
+              ])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'householdName', 'currency',
+                'holder1Name', 'holder1Income', 'holder1PayPeriods', 'holder1ExtraReserve', 'holder1PersonalBudget',
+                'holder2Name', 'holder2Income', 'holder2PayPeriods', 'holder2ExtraReserve', 'holder2PersonalBudget',
+                'commonPctTarget', 'splitMode', 'mortgageMonthly', 'loansMonthly', 'utilitiesMonthly',
+                'fixedBillsMonthly', 'weeklyGroceriesBudget',
+                'investmentMonthly', 'commonSavingsMonthly',
+                'diningDaysPerMonth', 'diningPricePerDay',
+                'morningClubDays', 'morningClubPricePerDay',
+                'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
+                'sharedWithEmail', 'seededDemo', 'updatedAt'
+              ])
+            )
+          )
+          || (
+            ('sharedWithEmail' in existing())
+            && hasEmailMatch(existing().sharedWithEmail)
+            && incoming().sharedWithEmail == existing().sharedWithEmail
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'householdName', 'currency',
+              'holder1Name', 'holder1Income', 'holder1PayPeriods', 'holder1ExtraReserve', 'holder1PersonalBudget',
+              'holder2Name', 'holder2Income', 'holder2PayPeriods', 'holder2ExtraReserve', 'holder2PersonalBudget',
+              'commonPctTarget', 'splitMode', 'mortgageMonthly', 'loansMonthly', 'utilitiesMonthly',
+              'fixedBillsMonthly', 'weeklyGroceriesBudget',
+              'investmentMonthly', 'commonSavingsMonthly',
+              'diningDaysPerMonth', 'diningPricePerDay',
+              'morningClubDays', 'morningClubPricePerDay',
+              'extracurricularCount', 'extracurricularPrice', 'otherChildrenMonthly',
+              'updatedAt'
+            ])
+          )
         );
 
       allow delete: if false;
 
       match /transactions/{transactionId} {
-        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(transactionId);
-        allow list: if isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isHouseholdMember(userId) && isValidId(userId) && isValidId(transactionId);
+        allow list: if isHouseholdMember(userId) && existing().ownerId == userId;
 
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(transactionId)
           && incoming().keys().hasAll(['ownerId', 'type', 'amount', 'category', 'description', 'date', 'monthKey', 'paidBy', 'paymentMethod', 'createdAt', 'updatedAt'])
@@ -211,7 +312,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
 
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(transactionId)
           && isValidTicketTransaction(incoming(), userId)
@@ -223,18 +324,18 @@ service cloud.firestore {
             'type', 'amount', 'category', 'description', 'date', 'monthKey', 'paidBy', 'paymentMethod', 'updatedAt'
           ]);
 
-        allow delete: if isVerifiedOwner(userId)
+        allow delete: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(transactionId)
-          && existing().ownerId == request.auth.uid
+          && existing().ownerId == userId
           && parentUserExists(userId);
       }
 
       match /annualBills/{billId} {
-        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(billId);
-        allow list: if isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isHouseholdMember(userId) && isValidId(userId) && isValidId(billId);
+        allow list: if isHouseholdMember(userId) && existing().ownerId == userId;
 
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(billId)
           && incoming().keys().hasAll(['ownerId', 'name', 'amount', 'frequency', 'dueMonth', 'category', 'createdAt', 'updatedAt'])
@@ -244,7 +345,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
 
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(billId)
           && isValidAnnualBill(incoming(), userId)
@@ -256,18 +357,18 @@ service cloud.firestore {
             'name', 'amount', 'frequency', 'dueMonth', 'category', 'updatedAt'
           ]);
 
-        allow delete: if isVerifiedOwner(userId)
+        allow delete: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(billId)
-          && existing().ownerId == request.auth.uid
+          && existing().ownerId == userId
           && parentUserExists(userId);
       }
 
       match /extraPays/{extraId} {
-        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(extraId);
-        allow list: if isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isHouseholdMember(userId) && isValidId(userId) && isValidId(extraId);
+        allow list: if isHouseholdMember(userId) && existing().ownerId == userId;
 
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(extraId)
           && incoming().keys().hasAll(['ownerId', 'holder', 'label', 'amount', 'month', 'pctCommon', 'pctInvestment', 'pctSavings', 'pctPersonal', 'createdAt', 'updatedAt'])
@@ -277,7 +378,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
 
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(extraId)
           && isValidExtraPaycheck(incoming(), userId)
@@ -289,10 +390,10 @@ service cloud.firestore {
             'holder', 'label', 'amount', 'month', 'pctCommon', 'pctInvestment', 'pctSavings', 'pctPersonal', 'updatedAt'
           ]);
 
-        allow delete: if isVerifiedOwner(userId)
+        allow delete: if isHouseholdMember(userId)
           && isValidId(userId)
           && isValidId(extraId)
-          && existing().ownerId == request.auth.uid
+          && existing().ownerId == userId
           && parentUserExists(userId);
       }
     }
